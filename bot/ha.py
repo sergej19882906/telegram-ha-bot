@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import aiohttp
@@ -88,7 +89,7 @@ class HomeAssistantClient:
         self,
         domain: str,
         service: str,
-        entity_id: str | None = None,
+        entity_id: str | list[str] | None = None,
         **data: Any,
     ) -> list[dict[str, Any]]:
         """Вызов сервиса, например light.turn_on."""
@@ -98,3 +99,43 @@ class HomeAssistantClient:
         payload.update(data)
         result = await self._request("POST", f"/api/services/{domain}/{service}", payload=payload)
         return result if isinstance(result, list) else []
+
+    async def camera_snapshot(self, entity_id: str) -> bytes | None:
+        """JPEG-снимок камеры через /api/camera_proxy (None, если недоступно)."""
+        session = await self._ensure_session()
+        url = f"{self._base}/api/camera_proxy/{entity_id}"
+        try:
+            async with session.get(url) as resp:
+                if resp.status != 200:
+                    return None
+                return await resp.read()
+        except (aiohttp.ClientError, asyncio.TimeoutError):
+            return None
+
+    async def history(self, entity_id: str, hours: int = 24) -> list[float]:
+        """Числовой ряд состояний сущности за последние часы."""
+        start = (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%S")
+        path = (
+            f"/api/history/period/{start}"
+            f"?filter_entity_id={entity_id}&significant_changes_only=1"
+        )
+        data = await self._request("GET", path, ok_404=True)
+        return parse_history(data)
+
+
+def parse_history(data: Any) -> list[float]:
+    """Ответ /api/history/period → плоский числовой ряд."""
+    values: list[float] = []
+    if not isinstance(data, list):
+        return values
+    for series in data:
+        if not isinstance(series, list):
+            continue
+        for item in series:
+            if not isinstance(item, dict):
+                continue
+            try:
+                values.append(float(str(item.get("state")).replace(",", ".")))
+            except (TypeError, ValueError):
+                continue
+    return values

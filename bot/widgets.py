@@ -1,4 +1,4 @@
-"""Мелкие визуальные помощники: экранирование, точки-статусы, бары, числа."""
+"""Мелкие визуальные помощники: экранирование, точки-статусы, бары, числа, спарклайны."""
 
 from __future__ import annotations
 
@@ -46,6 +46,38 @@ def bar(value: object, vmin: float, vmax: float, width: int = 10) -> str:
         return "▱" * width
     filled = round((v - vmin) / (vmax - vmin) * width)
     return "▰" * filled + "▱" * (width - filled)
+
+
+SPARK_CHARS = "▁▂▃▄▅▆▇█"
+
+
+def sparkline(values: object, width: int = 24) -> str:
+    """Мини-график из числового ряда: ▁▂▄▆█. Пустая строка, если данных мало."""
+    if not isinstance(values, (list, tuple)):
+        return ""
+    vals: list[float] = []
+    for v in values:
+        try:
+            vals.append(float(str(v).replace(",", ".")))
+        except (TypeError, ValueError):
+            continue
+    if len(vals) < 2:
+        return ""
+    n = len(vals)
+    if n <= width:
+        pts = vals
+    else:
+        pts = []
+        step = n / width
+        for i in range(width):
+            a = int(i * step)
+            b = max(a + 1, int((i + 1) * step))
+            chunk = vals[a:b]
+            pts.append(sum(chunk) / len(chunk))
+    lo, hi = min(pts), max(pts)
+    if hi - lo < 1e-9:
+        return SPARK_CHARS[0] * len(pts)
+    return "".join(SPARK_CHARS[min(7, int((p - lo) / (hi - lo) * 7.999))] for p in pts)
 
 
 def fmt_num(value: object, suffix: str = "") -> str:

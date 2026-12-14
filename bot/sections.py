@@ -12,11 +12,13 @@ SECTION_TITLES: dict[str, tuple[str, str]] = {
     "scenes": ("🎭", "Сцены"),
     "security": ("🔐", "Охрана"),
     "devices": ("🌀", "Устройства"),
+    "automations": ("🤖", "Автоматизации"),
+    "cameras": ("📷", "Камеры"),
 }
 
 SECTION_ORDER: list[str] = [
     "lights", "climate", "switches", "sensors", "covers",
-    "media", "scenes", "security", "devices",
+    "media", "scenes", "security", "devices", "automations", "cameras",
 ]
 
 SECTION_DOMAINS: dict[str, tuple[str, ...]] = {
@@ -29,6 +31,8 @@ SECTION_DOMAINS: dict[str, tuple[str, ...]] = {
     "scenes": ("scene", "script"),
     "security": ("lock", "alarm_control_panel"),
     "devices": ("fan", "vacuum", "button", "siren", "valve", "remote", "humidifier", "water_heater"),
+    "automations": ("automation",),
+    "cameras": ("camera",),
 }
 
 PAGE_SIZE = 6  # устройств на одной странице списка

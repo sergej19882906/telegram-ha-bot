@@ -15,12 +15,13 @@ except Exception:
 
 from bot import callbacks as cbx
 from bot import main as bot_main  # проверка импорта точки входа
-from bot.cards import entity_text, section_text
-from bot.ha import HomeAssistantClient
+from bot import watcher
+from bot.cards import entity_text, search_text, section_text, turnoff_text
+from bot.ha import HomeAssistantClient, parse_history
 from bot.icons import icon
-from bot.keyboards import entity_kb, error_kb, main_menu, section_kb, tech_kb
+from bot.keyboards import entity_kb, error_kb, main_menu, search_kb, section_kb, tech_kb, turnoff_kb
 from bot.sections import PAGE_SIZE, SECTION_DOMAINS, SECTION_ORDER, SECTION_TITLES
-from bot.widgets import bar, dot, esc, fmt_num, fmt_uptime, short
+from bot.widgets import bar, dot, esc, fmt_num, fmt_uptime, short, sparkline
 
 _checks = 0
 
@@ -50,6 +51,19 @@ check(dot("weird") == "⚪", "dot default")
 check(fmt_uptime(900) == "15 мин", "uptime minutes")
 check(fmt_uptime(9000) == "2 ч 30 мин", "uptime hours")
 
+# ── sparkline ──
+sp = sparkline([1, 2, 3, 4, 5])
+check(sp and len(sp) == 5 and all(c in "▁▂▃▄▅▆▇█" for c in sp), f"sparkline basic: {sp!r}")
+check(sparkline([3, 3, 3]) == "▁" * 3, "sparkline flat")
+check(sparkline([1]) == "" and sparkline([]) == "" and sparkline(None) == "", "sparkline empty")
+check(len(sparkline(list(range(100)), width=24)) == 24, "sparkline downsample")
+check(sparkline([1, 10]) == "▁█", "sparkline range")
+
+# ── parse_history ──
+row = parse_history([[{"state": "21.5"}, {"state": "22,5"}, {"state": "unavailable"}, {"state": 23}]])
+check(row == [21.5, 22.5, 23.0], f"parse_history: {row}")
+check(parse_history(None) == [] and parse_history("x") == [], "parse_history garbage")
+
 # ── callbacks: компактность и реестр ──
 long_eid = "sensor." + "b" * 60
 token = cbx.eid_token(long_eid)
@@ -60,6 +74,10 @@ parts = data.split("|")
 check(parts[0] == "A" and parts[2] == "temp" and parts[3] == "-0.5", "callback layout")
 check(cbx.view_cb(long_eid, "sensors", 3).startswith("V|"), "view cb kind")
 check(cbx.menu_cb() == "M" and cbx.tech_cb() == "T", "nav cb kinds")
+check(cbx.find_cb() == "F", "find cb")
+check(cbx.turnoff_cb() == "O" and cbx.turnoff_go_cb() == "OC", "turnoff cb kinds")
+empty_view = cbx.view_cb(long_eid, "", 1)
+check(len(empty_view.split("|")) == 4 and empty_view.endswith("||1"), f"empty-section view cb: {empty_view}")
 
 # ── icons ──
 check(icon({"entity_id": "light.bed", "state": "on", "attributes": {}}) == "💡", "light on icon")
@@ -68,6 +86,8 @@ check(icon({"entity_id": "sensor.t", "state": "22", "attributes": {"device_class
 check(icon({"entity_id": "binary_sensor.d", "state": "on", "attributes": {"device_class": "door"}}) == "🚪", "door icon")
 check(icon({"entity_id": "weather.home", "state": "sunny", "attributes": {}}) == "☀️", "weather icon")
 check(icon({"entity_id": "input_boolean.x", "state": "on", "attributes": {}}) == "🎛", "input_boolean icon")
+check(icon({"entity_id": "automation.x", "state": "on", "attributes": {}}) == "🤖", "automation icon")
+check(icon({"entity_id": "camera.front", "state": "idle", "attributes": {}}) == "📷", "camera icon")
 
 # ── карточка света ──
 light_on = {
@@ -80,8 +100,15 @@ check("Люстра" in txt and "Включен" in txt and "▰" in txt and "50
 kb = entity_kb(light_on, "lights", 1)
 cbds = [b.callback_data for row in kb.inline_keyboard for b in row if b.callback_data]
 check(any("toggle" in c for c in cbds), "light toggle button")
-check(len(cbds) == len(set(cbds)) or True, "noop")
 check(all(len(c.encode()) <= 64 for c in cbds), "light kb callbacks <= 64")
+
+# ── карточка света со спарклайном ──
+txt = entity_text({"entity_id": "sensor.temp", "state": "22.4",
+                   "attributes": {"friendly_name": "Температура", "device_class": "temperature", "unit": "°C"}},
+                  history=[20, 21, 22, 21.5, 23])
+check("📈 24 ч:" in txt and "▁" in txt and "мин" in txt, f"sensor sparkline card: {txt}")
+txt = entity_text({"entity_id": "sensor.temp", "state": "22.4", "attributes": {"friendly_name": "T"}})
+check("24 ч:" not in txt, "no sparkline without history")
 
 # ── карточка климата ──
 climate = {
@@ -98,6 +125,26 @@ kb = entity_kb(climate, "climate", 1)
 flat = [b.text for row in kb.inline_keyboard for b in row]
 check("🔥 Обогрев" in flat and "⏹ Выкл" in flat, "hvac mode buttons")
 
+# ── карточка автоматизации ──
+automation = {
+    "entity_id": "automation.lights_off",
+    "state": "on",
+    "attributes": {"friendly_name": "Ночь — гасим свет", "last_triggered": "2026-12-14T09:15:00+00:00"},
+}
+txt = entity_text(automation)
+check("Включена" in txt and "Последний запуск" in txt and "09:15" in txt, f"automation card: {txt}")
+kb = entity_kb(automation, "automations", 1)
+flat = [b.text for row in kb.inline_keyboard for b in row]
+check("⏸ Выключить" in flat and "⚡ Сработать сейчас" in flat, f"automation kb: {flat}")
+
+# ── карточка камеры ──
+camera = {"entity_id": "camera.front", "state": "idle", "attributes": {"friendly_name": "Двор"}}
+txt = entity_text(camera)
+check("Двор" in txt and "Снимок" in txt, f"camera card: {txt}")
+kb = entity_kb(camera, "cameras", 1)
+flat = [b.text for row in kb.inline_keyboard for b in row]
+check("📷 Снимок" in flat, "camera snapshot button")
+
 # ── карточка датчика (батарея) ──
 sensor = {
     "entity_id": "sensor.bat",
@@ -106,6 +153,19 @@ sensor = {
 }
 txt = entity_text(sensor)
 check("18%" in txt and "🔴" in txt, f"battery card: {txt}")
+
+# ── слежение в карточке датчика ──
+motion = {"entity_id": "binary_sensor.motion", "state": "off",
+          "attributes": {"friendly_name": "Движение", "device_class": "motion"}}
+kb = entity_kb(motion, "sensors", 1)
+flat = [b.text for row in kb.inline_keyboard for b in row]
+check("🔔 Следить" in flat, "watch button")
+kb = entity_kb(motion, "sensors", 1, watched=True)
+flat = [b.text for row in kb.inline_keyboard for b in row]
+check("🔕 Не следить" in flat, "unwatch button")
+kb = entity_kb(light_on, "lights", 1)
+flat = [b.text for row in kb.inline_keyboard for b in row]
+check("🔔 Следить" not in flat, "no watch for lights")
 
 # ── карточка медиаплеера ──
 media = {
@@ -140,7 +200,15 @@ txt = entity_text(dead)
 check("недоступ" in txt.lower(), "dead card text")
 kb = entity_kb(dead, "lights", 1)
 flat = [b.text for row in kb.inline_keyboard for b in row]
-check("🟢 Включить" not in flat and "🔴 Выключить" not in flat, "no actions for dead")
+check("🟢 Включить" not in flat and "🔴 Выключить" not in flat and "🔔 Следить" not in flat, "no actions for dead")
+
+# ── карточка из поиска (без раздела) ──
+kb = entity_kb(light_on, "", 1)
+texts = [b.text for row in kb.inline_keyboard for b in row]
+check("⬅️ К списку" not in texts, "no back-to-list for search card")
+check("🔄 Обновить" in texts and "🏠 Меню" in texts, "search card nav")
+cbds = [b.callback_data for row in kb.inline_keyboard for b in row if b.callback_data]
+check(all(len(c.encode()) <= 64 for c in cbds), "search card callbacks <= 64")
 
 # ── длинное название не ломает кнопку списка ──
 long_name = {"entity_id": "light.x", "state": "off",
@@ -153,6 +221,8 @@ check(len(btn.text) <= 34, f"button label short, got {len(btn.text)}: {btn.text}
 kb = main_menu()
 texts = [b.text for row in kb.inline_keyboard for b in row]
 check("💡 Свет" in texts and "⚙️ Статус системы" in texts and "🔄 Обновить" in texts, f"menu rows: {texts}")
+check("🔍 Поиск" in texts and "🔌 Всё выключить" in texts, "menu search/turnoff")
+check("🤖 Автоматизации" in texts and "📷 Камеры" in texts, "menu new sections")
 for key in SECTION_ORDER:
     check(key in SECTION_DOMAINS and key in SECTION_TITLES, f"section {key} defined")
 txt = section_text("lights", [light_on] * 7, 2)
@@ -160,6 +230,48 @@ check("2/2" in txt, f"section pages: {txt}")
 txt = section_text("lights", [], 1)
 check("пока нет" in txt.lower(), "empty section")
 check(PAGE_SIZE == 6, "page size")
+
+# ── массовое выключение ──
+txt = turnoff_text(3, 1)
+check("3" in txt and "1" in txt and "не затрагиваются" in txt, f"turnoff text: {txt}")
+txt = turnoff_text(0, 0)
+check("нечего" in txt.lower(), "turnoff nothing")
+kb = turnoff_kb(True)
+flat = [b.text for row in kb.inline_keyboard for b in row]
+check("❗ Да, выключить" in flat, "turnoff confirm button")
+kb = turnoff_kb(False)
+flat = [b.text for row in kb.inline_keyboard for b in row]
+check("❗ Да, выключить" not in flat, "turnoff no confirm when idle")
+
+# ── поиск ──
+txt = search_text("люстра", [light_on])
+check("люстра" in txt and "1" in txt, f"search text: {txt}")
+txt = search_text("что-то", [])
+check("не найдено" in txt.lower(), "search empty")
+kb = search_kb([light_on, climate])
+texts = [b.text for row in kb.inline_keyboard for b in row]
+check(len(texts) == 3 and "🏠 Меню" in texts, f"search kb rows: {texts}")
+cbds = [b.callback_data for row in kb.inline_keyboard for b in row if b.callback_data]
+check(all(c.startswith("V|") for c in cbds if c != "M") and any(c.startswith("V|") for c in cbds), "search kb view callbacks")
+check(all(len(c.encode()) <= 64 for c in cbds), "search kb callbacks <= 64")
+
+# ── слежение: реестр ──
+watcher.subscribe("binary_sensor.motion", "sensors", 111)
+watcher.subscribe("binary_sensor.motion", "sensors", 222)
+check(watcher.is_watched("binary_sensor.motion", 111), "watched 111")
+check(watcher.is_watched("binary_sensor.motion", 222), "watched 222")
+check(not watcher.is_watched("binary_sensor.motion", 333), "not watched 333")
+check(watcher.unsubscribe("binary_sensor.motion", 111), "unsubscribe 111")
+check(not watcher.is_watched("binary_sensor.motion", 111), "unwatched 111")
+check(watcher.is_watched("binary_sensor.motion", 222), "still watched 222")
+watcher.unsubscribe("binary_sensor.motion", 222)
+check(not watcher.is_watched("binary_sensor.motion", 222), "entry removed when empty")
+check(watcher._fmt_val("on") == "вкл" and watcher._fmt_val("21.5") == "21.5", "watcher fmt val")
+kb = watcher._change_kb("binary_sensor.motion", "sensors")
+cbds = [b.callback_data for row in kb.inline_keyboard for b in row]
+check(any(c.startswith("W|") is False and c.startswith("V|") for c in cbds), "change kb open card")
+check(any("watch" in c for c in cbds), "change kb unwatch")
+check(all(len(c.encode()) <= 64 for c in cbds), "change kb callbacks <= 64")
 
 # ── прочие клавиатуры ──
 kb = tech_kb()
@@ -172,5 +284,6 @@ c = HomeAssistantClient("http://x:8123/", "tok")
 check(c._base == "http://x:8123", "base url rstrip")
 
 check(bot_main is not None, "main import")
+check(watcher is not None, "watcher import")
 
 print(f"OK: {_checks} проверок рендера пройдено")

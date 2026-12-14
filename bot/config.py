@@ -16,6 +16,7 @@ class Config:
     allowed_user_ids: frozenset[int]
     request_timeout: float = 10.0
     state_refresh_delay: float = 0.4  # пауза перед перечитыванием состояния после действия
+    watch_interval: float = 30.0      # период опроса слежения, сек
 
     @classmethod
     def load(cls) -> "Config":
@@ -29,9 +30,14 @@ class Config:
             for chunk in raw_ids.replace(" ", "").split(",")
             if chunk and chunk.lstrip("-").isdigit()
         )
+        try:
+            watch_interval = float((os.getenv("WATCH_INTERVAL") or "30").strip())
+        except ValueError:
+            watch_interval = 30.0
         return cls(
             bot_token=bot_token,
             ha_base_url=ha_base_url,
             ha_token=ha_token,
             allowed_user_ids=allowed,
+            watch_interval=max(5.0, watch_interval),
         )

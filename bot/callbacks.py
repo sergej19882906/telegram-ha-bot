@@ -17,6 +17,9 @@ KIND_VIEW = "V"        # карточка устройства: V|<hash>|<sectio
 KIND_ACTION = "A"      # действие: A|<hash>|<action>|<arg>|<section>|<page>
 KIND_CONFIRM = "C"     # подтверждённое действие (замки): C|...
 KIND_NOOP = "X"        # пустая кнопка-заглушка
+KIND_FIND = "F"        # открыть поиск устройств
+KIND_TURNOFF = "O"     # карточка «Всё выключить» (подтверждение)
+KIND_TURNOFF_GO = "OC" # выполнить массовое выключение
 
 _registry: dict[str, str] = {}
 
@@ -42,6 +45,18 @@ def tech_cb() -> str:
 
 def noop_cb() -> str:
     return KIND_NOOP
+
+
+def find_cb() -> str:
+    return KIND_FIND
+
+
+def turnoff_cb() -> str:
+    return KIND_TURNOFF
+
+
+def turnoff_go_cb() -> str:
+    return KIND_TURNOFF_GO
 
 
 def section_cb(section: str, page: int) -> str:

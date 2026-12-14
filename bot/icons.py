@@ -10,6 +10,7 @@ DOMAIN_ICON: dict[str, str] = {
     "humidifier": "💧", "siren": "🚨", "valve": "🚰", "remote": "🕹",
     "camera": "📷", "device_tracker": "📍", "person": "👤", "update": "⬆️",
     "number": "🎚", "select": "🎚", "lawn_mower": "🌱", "sun": "☀️",
+    "automation": "🤖",
 }
 
 SENSOR_ICON: dict[str, str] = {

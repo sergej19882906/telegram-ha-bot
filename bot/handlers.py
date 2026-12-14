@@ -1,4 +1,4 @@
-"""Маршрутизация: команды, callback-кнопки, доступ, выполнение действий."""
+"""Маршрутизация: команды, callback-кнопки, доступ, поиск, действия."""
 
 from __future__ import annotations
 
@@ -7,17 +7,25 @@ import logging
 import time
 
 from aiogram import F, Router
-from aiogram.exceptions import TelegramBadRequest
-from aiogram.filters import Command, CommandStart
 from aiogram.dispatcher.middlewares.base import BaseMiddleware
-from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.filters import Command, CommandStart, StateFilter
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.fsm.storage.base import StorageKey
+from aiogram.types import (
+    BufferedInputFile,
+    CallbackQuery,
+    InlineKeyboardMarkup,
+    Message,
+)
 
 from . import callbacks as cbx
-from . import cards, keyboards
+from . import cards, keyboards, watcher
 from .config import Config
 from .ha import HomeAssistantClient, HomeAssistantError
 from .sections import SECTION_DOMAINS
-from .widgets import esc, fmt_num
+from .widgets import esc, fmt_num, short
 
 log = logging.getLogger(__name__)
 router = Router(name="main")
@@ -26,6 +34,10 @@ START_TIME = time.monotonic()
 NO_PREVIEW = {"is_disabled": True}
 
 PRIVATE_CHAT = F.chat.type == "private"
+
+
+class SearchStates(StatesGroup):
+    waiting_query = State()
 
 
 class AuthMiddleware(BaseMiddleware):
@@ -73,6 +85,13 @@ async def section_states(ha: HomeAssistantClient, section: str) -> list[dict]:
     )
 
 
+def _chat_id(cbq: CallbackQuery) -> int:
+    msg = cbq.message
+    if msg is not None and getattr(msg, "chat", None) is not None:
+        return msg.chat.id
+    return cbq.from_user.id
+
+
 async def _show(
     target_cb: CallbackQuery | None,
     target_msg: Message | None,
@@ -109,12 +128,45 @@ async def _home_or_error(message: Message, ha: HomeAssistantClient) -> None:
     await message.answer(text, reply_markup=kb, link_preview_options=NO_PREVIEW)
 
 
-# ─────────────────────────── Команды ───────────────────────────
+async def _prompt_search_chat(bot, chat_id: int, user_id: int) -> None:  # noqa: ANN001
+    key = StorageKey(user_id=user_id, chat_id=chat_id, bot_id=bot.id)
+    ctx = FSMContext(bot=bot, key=key)
+    await ctx.set_state(SearchStates.waiting_query)
+    await bot.send_message(
+        chat_id,
+        "🔍 <b>Поиск устройств</b>\n\nВведите название или часть — например «люстра», «датчик», «кухня».",
+    )
+
+
+async def _turnoff_targets(ha: HomeAssistantClient) -> tuple[list[str], list[str]]:
+    states = await ha.states()
+    lights = [
+        s.get("entity_id") for s in states
+        if s.get("entity_id", "").startswith("light.") and s.get("state") == "on"
+    ]
+    fans = [
+        s.get("entity_id") for s in states
+        if s.get("entity_id", "").startswith("fan.") and s.get("state") == "on"
+    ]
+    return lights, fans
+
+
+# ─────────────────────────── Команды и входящие ───────────────────────────
 
 
 @router.message(CommandStart(), PRIVATE_CHAT)
-async def cmd_start(message: Message, ha: HomeAssistantClient) -> None:
+async def cmd_start(message: Message, state: FSMContext, ha: HomeAssistantClient) -> None:
+    await state.clear()
     await _home_or_error(message, ha)
+
+
+@router.message(Command("search"), PRIVATE_CHAT)
+async def cmd_search(message: Message, state: FSMContext) -> None:
+    await state.set_state(SearchStates.waiting_query)
+    await message.answer(
+        "🔍 <b>Поиск устройств</b>\n\n"
+        "Введите название или часть — например «люстра», «датчик», «кухня».",
+    )
 
 
 @router.message(Command("status"), PRIVATE_CHAT)
@@ -129,8 +181,34 @@ async def cmd_status(message: Message, cfg: Config, ha: HomeAssistantClient) -> 
     await message.answer(text, reply_markup=kb, link_preview_options=NO_PREVIEW)
 
 
+@router.message(StateFilter(SearchStates.waiting_query), PRIVATE_CHAT)
+async def search_query(message: Message, state: FSMContext, ha: HomeAssistantClient) -> None:
+    await state.clear()
+    query = (message.text or "").strip()
+    if not query:
+        await state.set_state(SearchStates.waiting_query)
+        await message.answer("🔍 Введите текст для поиска 🙂")
+        return
+    ql = query.lower()
+    scored: list[tuple[int, str, dict]] = []
+    for s in await ha.states():
+        attrs = s.get("attributes") or {}
+        name = (attrs.get("friendly_name") or s.get("entity_id", "")).lower()
+        eid = s.get("entity_id", "").lower()
+        if ql in name or ql in eid:
+            scored.append((0 if ql in name else 1, name, s))
+    scored.sort(key=lambda x: (x[0], x[1]))
+    matches = [s for _, _, s in scored]
+    await message.answer(
+        cards.search_text(query, matches),
+        reply_markup=keyboards.search_kb(matches),
+        link_preview_options=NO_PREVIEW,
+    )
+
+
 @router.message(PRIVATE_CHAT)
-async def fallback(message: Message, ha: HomeAssistantClient) -> None:
+async def fallback(message: Message, state: FSMContext, ha: HomeAssistantClient) -> None:
+    await state.clear()
     await _home_or_error(message, ha)
 
 
@@ -156,6 +234,25 @@ async def on_callback(cbq: CallbackQuery, cfg: Config, ha: HomeAssistantClient) 
                 keyboards.tech_kb(),
             )
             await cbq.answer("⚙️")
+        elif data == cbx.KIND_FIND:
+            await _prompt_search_chat(cbq.bot, _chat_id(cbq), cbq.from_user.id)
+            await cbq.answer("🔍")
+        elif data == cbx.KIND_TURNOFF:
+            lights, fans = await _turnoff_targets(ha)
+            await _show(cbq, None, cards.turnoff_text(len(lights), len(fans)), keyboards.turnoff_kb(bool(lights or fans)))
+            await cbq.answer()
+        elif data == cbx.KIND_TURNOFF_GO:
+            lights, fans = await _turnoff_targets(ha)
+            n = 0
+            if lights:
+                await ha.call_service("light", "turn_off", entity_id=lights)
+                n += len(lights)
+            if fans:
+                await ha.call_service("fan", "turn_off", entity_id=fans)
+                n += len(fans)
+            await asyncio.sleep(cfg.state_refresh_delay)
+            await _show(cbq, None, await cards.main_menu_text(ha), keyboards.main_menu())
+            await cbq.answer(f"✅ Выключено: {n}")
         elif parts[0] == cbx.KIND_SECTION and len(parts) == 3:
             await show_section(cbq, parts[1], int(parts[2]), ha)
             await cbq.answer()
@@ -201,7 +298,10 @@ async def render_entity(
 ) -> None:
     eid = cbx.resolve(token)
     if eid is None:
-        await show_section(cbq, section, page, ha)
+        if section:
+            await show_section(cbq, section, page, ha)
+        else:
+            await _show(cbq, None, await cards.main_menu_text(ha), keyboards.main_menu())
         return
     state = await ha.state(eid)
     if state is None:
@@ -211,7 +311,34 @@ async def render_entity(
             keyboards.error_kb(cbx.view_cb(eid, section, page)),
         )
         return
-    await _show(cbq, None, cards.entity_text(state), keyboards.entity_kb(state, section, page))
+    history = None
+    if eid.split(".", 1)[0] == "sensor":
+        try:
+            history = await ha.history(eid, hours=24)
+        except HomeAssistantError as e:
+            log.warning("История для %s недоступна: %s", eid, e)
+    await _show(
+        cbq, None,
+        cards.entity_text(state, history=history),
+        keyboards.entity_kb(state, section, page, watched=watcher.is_watched(eid, _chat_id(cbq))),
+    )
+
+
+async def _send_snapshot(cbq: CallbackQuery, eid: str, ha: HomeAssistantClient) -> None:
+    state = await ha.state(eid)
+    attrs = (state or {}).get("attributes") or {}
+    name = attrs.get("friendly_name") or eid
+    data = await ha.camera_snapshot(eid)
+    if not data:
+        await cbq.answer("⚠️ Снимок недоступен", show_alert=True)
+        return
+    await cbq.bot.send_photo(
+        _chat_id(cbq),
+        photo=BufferedInputFile(data, filename="snapshot.jpg"),
+        caption=f"📷 <b>{esc(short(name, 40))}</b>",
+        link_preview_options=NO_PREVIEW,
+    )
+    await cbq.answer("📷 Снимок отправлен")
 
 
 async def handle_entity(
@@ -232,7 +359,10 @@ async def handle_entity(
         page = int(page)
         eid = cbx.resolve(token)
         if eid is None:
-            await show_section(cbq, section, page, ha)
+            if section:
+                await show_section(cbq, section, page, ha)
+            else:
+                await _show(cbq, None, await cards.main_menu_text(ha), keyboards.main_menu())
             await cbq.answer("🔄 Список обновлён")
             return
 
@@ -247,13 +377,44 @@ async def handle_entity(
             await cbq.answer()
             return
 
+        if action == "snap":
+            await _send_snapshot(cbq, eid, ha)
+            return
+
+        if action == "watch":
+            chat = _chat_id(cbq)
+            if watcher.is_watched(eid, chat):
+                watcher.unsubscribe(eid, chat)
+                toast = "🔕 Слежение отключено"
+            else:
+                watcher.subscribe(eid, section, chat)
+                toast = "🔔 Буду присылать изменения"
+            state = await ha.state(eid)
+            if state is None:
+                await cbq.answer("⚠️ Устройство не найдено", show_alert=True)
+                return
+            await _show(
+                cbq, None,
+                cards.entity_text(state),
+                keyboards.entity_kb(state, section, page, watched=watcher.is_watched(eid, chat)),
+            )
+            await cbq.answer(toast)
+            return
+
         toast = await apply_action(ha, eid, action, arg)
         await asyncio.sleep(cfg.state_refresh_delay)
         state = await ha.state(eid)
         if state is None:
-            await show_section(cbq, section, page, ha)
+            if section:
+                await show_section(cbq, section, page, ha)
+            else:
+                await _show(cbq, None, await cards.main_menu_text(ha), keyboards.main_menu())
         else:
-            await _show(cbq, None, cards.entity_text(state), keyboards.entity_kb(state, section, page))
+            await _show(
+                cbq, None,
+                cards.entity_text(state),
+                keyboards.entity_kb(state, section, page, watched=watcher.is_watched(eid, _chat_id(cbq))),
+            )
         await cbq.answer(toast or "✅ Готово")
         return
 
@@ -334,6 +495,9 @@ async def apply_action(ha: HomeAssistantClient, eid: str, action: str, arg: str)
         if domain == "button":
             await ha.call_service("button", "press", entity_id=eid)
             return "✅ Нажато"
+        if domain == "automation":
+            await ha.call_service("automation", "trigger", entity_id=eid)
+            return "⚡ Автоматизация сработала"
         await ha.call_service(domain, "turn_on", entity_id=eid)
         return "✅ Запущено"
 

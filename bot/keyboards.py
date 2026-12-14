@@ -1,4 +1,4 @@
-"""Inline-клавиатуры: главное меню, списки разделов, карточки устройств."""
+"""Inline-клавиатуры: главное меню, списки разделов, карточки устройств, поиск."""
 
 from __future__ import annotations
 
@@ -33,9 +33,11 @@ def main_menu() -> InlineKeyboardMarkup:
     for key in SECTION_ORDER:
         ic, title = SECTION_TITLES[key]
         b.button(text=f"{ic} {title}", callback_data=cbx.section_cb(key, 1))
+    b.button(text="🔍 Поиск", callback_data=cbx.find_cb())
+    b.button(text="🔌 Всё выключить", callback_data=cbx.turnoff_cb())
     b.button(text="⚙️ Статус системы", callback_data=cbx.tech_cb())
     b.button(text="🔄 Обновить", callback_data=cbx.menu_cb())
-    b.adjust(2, 2, 2, 2, 1, 2)
+    b.adjust(2, 2, 2, 2, 2, 1, 2, 2)
     return b.as_markup()
 
 
@@ -60,14 +62,26 @@ def section_kb(section: str, states: list[dict], page: int) -> InlineKeyboardMar
     return b.as_markup()
 
 
+def search_kb(matches: list[dict]) -> InlineKeyboardMarkup:
+    """Результаты поиска: до 10 сущностей, переход в карточку без раздела."""
+    b = InlineKeyboardBuilder()
+    for s in matches[:10]:
+        b.button(text=row_label(s), callback_data=cbx.view_cb(s["entity_id"], "", 1))
+    if matches:
+        b.adjust(1)
+    b.row(InlineKeyboardButton(text="🏠 Меню", callback_data=cbx.menu_cb()))
+    return b.as_markup()
+
+
 def entity_kb(
     state: dict,
     section: str,
     page: int,
     *,
     confirm: bool = False,
+    watched: bool = False,
 ) -> InlineKeyboardMarkup:
-    """Клавиатура карточки устройства. confirm=True — режим подтверждения (замки)."""
+    """Клавиатура карточки устройства. confirm=True — подтверждение (замки)."""
     eid = state["entity_id"]
     domain = eid.split(".", 1)[0]
     attrs = state.get("attributes") or {}
@@ -138,6 +152,11 @@ def entity_kb(
                 rows.append([B("❗ Точно открыть?", "unlock") if confirm else B("🔓 Открыть", "ask", "unlock")])
             elif st == "unlocked":
                 rows.append([B("🔒 Запереть", "lock")])
+        elif domain == "automation":
+            rows.append([B("⏸ Выключить", "toggle") if st == "on" else B("▶️ Включить", "toggle")])
+            rows.append([B("⚡ Сработать сейчас", "run")])
+        elif domain == "camera":
+            rows.append([B("📷 Снимок", "snap")])
         elif domain in ("scene", "script"):
             rows.append([B("▶️ Запустить", "run")])
         elif domain == "button":
@@ -148,15 +167,32 @@ def entity_kb(
                 B("🏠 На базу", "op", "home"),
             ])
 
-    rows.append([
-        InlineKeyboardButton(text="🔄 Обновить", callback_data=cbx.view_cb(eid, section, page)),
-        InlineKeyboardButton(text="⬅️ К списку", callback_data=cbx.section_cb(section, page)),
-    ])
+    if domain in ("sensor", "binary_sensor") and not dead:
+        rows.append([B("🔕 Не следить", "watch") if watched else B("🔔 Следить", "watch")])
+
+    if section:
+        rows.append([
+            InlineKeyboardButton(text="🔄 Обновить", callback_data=cbx.view_cb(eid, section, page)),
+            InlineKeyboardButton(text="⬅️ К списку", callback_data=cbx.section_cb(section, page)),
+        ])
+    else:
+        rows.append([
+            InlineKeyboardButton(text="🔄 Обновить", callback_data=cbx.view_cb(eid, section, page)),
+        ])
     rows.append([InlineKeyboardButton(text="🏠 Меню", callback_data=cbx.menu_cb())])
 
     b = InlineKeyboardBuilder()
     for r in rows:
         b.row(*r)
+    return b.as_markup()
+
+
+def turnoff_kb(any_on: bool) -> InlineKeyboardMarkup:
+    """Клавиатура подтверждения массового выключения."""
+    b = InlineKeyboardBuilder()
+    if any_on:
+        b.row(InlineKeyboardButton(text="❗ Да, выключить", callback_data=cbx.turnoff_go_cb()))
+    b.row(InlineKeyboardButton(text="🏠 Меню", callback_data=cbx.menu_cb()))
     return b.as_markup()
 
 

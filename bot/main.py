@@ -13,6 +13,7 @@ from aiogram.types import BotCommand
 from .config import Config
 from .ha import HomeAssistantClient, HomeAssistantError
 from .handlers import router
+from .watcher import run_watcher
 
 log = logging.getLogger("bot")
 
@@ -50,10 +51,12 @@ async def main() -> None:
     ])
 
     dp = await build_dispatcher()
+    watch_task = asyncio.create_task(run_watcher(bot, ha, cfg.watch_interval))
     log.info("Бот запущен, ожидание сообщений…")
     try:
         await dp.start_polling(bot, cfg=cfg, ha=ha)
     finally:
+        watch_task.cancel()
         await ha.close()
         try:
             await bot.session.close()

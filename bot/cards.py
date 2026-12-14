@@ -11,7 +11,7 @@ from .config import Config
 from .ha import HomeAssistantClient
 from .icons import DOMAIN_ICON, icon
 from .sections import PAGE_SIZE, SECTION_TITLES
-from .widgets import bar, dot, esc, fmt_num, fmt_uptime, short
+from .widgets import bar, dot, esc, fmt_num, fmt_uptime, short, sparkline
 
 STATE_LABELS: dict[str, str] = {
     "on": "вкл", "off": "выкл",
@@ -196,7 +196,7 @@ def section_text(section: str, states: list[dict], page: int = 1) -> str:
 # ─────────────────────────── Карточка устройства ───────────────────────────
 
 
-def entity_text(state: dict) -> str:
+def entity_text(state: dict, history: list[float] | None = None) -> str:
     eid = state.get("entity_id", "")
     domain = eid.split(".", 1)[0]
     attrs = state.get("attributes") or {}
@@ -262,6 +262,11 @@ def entity_text(state: dict) -> str:
                     lines.append(f"💧 {bar(v, 0, 100)} <b>{fmt_num(v, '%')}</b>")
                 elif dc == "illuminance":
                     lines.append(f"☀️ {bar(v, 0, 1000)}")
+            if history and len(history) >= 2:
+                sp = sparkline(history)
+                if sp:
+                    lines.append(f"📈 24 ч: <code>{sp}</code>")
+                    lines.append(f"<i>мин {fmt_num(min(history))} · макс {fmt_num(max(history))}</i>")
 
     elif domain == "binary_sensor":
         pair = BINARY_LABELS.get(attrs.get("device_class"), BINARY_DEFAULT)
@@ -348,6 +353,21 @@ def entity_text(state: dict) -> str:
             wu = attrs.get("wind_speed_unit") or ""
             lines.append(f"💨 Ветер: <b>{fmt_num(ws)} {esc(wu)}</b>")
 
+    elif domain == "automation":
+        if st == "on":
+            lines.append("🟢 <b>Включена</b>")
+        elif st == "off":
+            lines.append("⚪ <b>Выключена</b>")
+        else:
+            lines.append(f"{dot(st)} <b>{esc(label(st))}</b>")
+        lt = attrs.get("last_triggered")
+        if lt:
+            lines.append(f"⏱ Последний запуск: {esc(str(lt)[:16].replace('T', ' '))}")
+
+    elif domain == "camera":
+        lines.append(f"{'📷' if st == 'idle' else dot(st)} <b>{esc(label(st))}</b>")
+        lines.append("Нажмите «📷 Снимок», чтобы получить фото в чат")
+
     elif domain in ("scene", "script", "button"):
         lines.append("Готов к запуску — нажмите кнопку ниже 👇")
 
@@ -393,4 +413,31 @@ async def tech_text(
     if user_id:
         lines += ["", f"🆔 Ваш Telegram ID: <code>{user_id}</code>"]
     lines += ["", f"🤖 Бот v{__version__} · аптайм {fmt_uptime(uptime)}"]
+    return "\n".join(lines)
+
+
+# ─────────────────────── Массовое выключение и поиск ───────────────────────
+
+
+def turnoff_text(n_lights: int, n_fans: int) -> str:
+    """Текст подтверждения массового выключения."""
+    if not (n_lights or n_fans):
+        return "🔌 <b>Всё выключить</b>\n\nСейчас ничего не горит — выключать нечего 🙂"
+    lines = ["🔌 <b>Всё выключить</b>", "", "<b>Будет выключено:</b>"]
+    if n_lights:
+        lines.append(f"💡 Свет — <b>{n_lights}</b>")
+    if n_fans:
+        lines.append(f"🌀 Вентиляторы — <b>{n_fans}</b>")
+    lines += ["", "<i>Розетки, медиа и другие устройства не затрагиваются.</i>"]
+    return "\n".join(lines)
+
+
+def search_text(query: str, matches: list[dict]) -> str:
+    """Заголовок выдачи поиска."""
+    lines = [f"🔍 <b>Поиск:</b> «{esc(short(query, 40))}»", ""]
+    if not matches:
+        lines.append("Ничего не найдено 🤷")
+    else:
+        tail = f" (показаны первые 10)" if len(matches) > 10 else ""
+        lines.append(f"<i>Найдено: {len(matches)}{tail}</i>")
     return "\n".join(lines)
