@@ -23,8 +23,16 @@ jobs:
         include:
           - os: ubuntu-latest
             os_name: linux
+            arch: x64
+          - os: ubuntu-22.04-arm
+            os_name: linux
+            arch: arm64
           - os: windows-latest
             os_name: windows
+            arch: x64
+          - os: windows-11-arm
+            os_name: windows
+            arch: arm64
     steps:
       - uses: actions/checkout@v4
         with:
@@ -59,13 +67,13 @@ jobs:
             cp dist/telegram-ha-bot stage/
           fi
           cp .env.example README.md stage/
-          python -c "import shutil; shutil.make_archive('telegram-ha-bot-${{ matrix.os_name }}-x64', 'zip', 'stage')"
+          python -c "import shutil; shutil.make_archive('telegram-ha-bot-${{ matrix.os_name }}-${{ matrix.arch }}', 'zip', 'stage')"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: telegram-ha-bot-${{ matrix.os_name }}-x64
-          path: telegram-ha-bot-${{ matrix.os_name }}-x64.zip
+          name: telegram-ha-bot-${{ matrix.os_name }}-${{ matrix.arch }}
+          path: telegram-ha-bot-${{ matrix.os_name }}-${{ matrix.arch }}.zip
 
       - name: Attach to release
         if: ${{ github.event_name == 'release' || inputs.tag != '' }}
@@ -75,4 +83,4 @@ jobs:
         shell: bash
         run: |
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --generate-notes
-          gh release upload "$TAG" "telegram-ha-bot-${{ matrix.os_name }}-x64.zip" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$TAG" "telegram-ha-bot-${{ matrix.os_name }}-${{ matrix.arch }}.zip" --repo "$GITHUB_REPOSITORY" --clobber

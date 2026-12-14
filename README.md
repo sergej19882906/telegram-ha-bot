@@ -92,15 +92,21 @@ docker compose up -d --build
 
 ### Готовые бинарники
 
-В [Releases](https://github.com/sergej19882906/telegram-ha-bot/releases) собираются
-`telegram-ha-bot-windows-x64.zip` и `telegram-ha-bot-linux-x64.zip` — GitHub Actions
+В [Releases](https://github.com/sergej19882906/telegram-ha-bot/releases) собираются четыре
+архива — `telegram-ha-bot-windows-x64.zip`, `telegram-ha-bot-windows-arm64.zip`,
+`telegram-ha-bot-linux-x64.zip`, `telegram-ha-bot-linux-arm64.zip`. GitHub Actions
 собирает их при публикации релиза (PyInstaller, один файл, вместе с `.env.example` и README).
 Распакуйте, положите рядом `.env` (по образцу `.env.example`) и запустите:
 
 ```bash
-./telegram-ha-bot         # Linux (x86-64, собран на Ubuntu)
-.\telegram-ha-bot.exe    # Windows (x64)
+./telegram-ha-bot         # Linux x86-64
+./telegram-ha-bot         # Linux arm64 (Raspberry Pi 4/5 на 64-разрядной ОС)
+.\telegram-ha-bot.exe    # Windows x64
+.\telegram-ha-bot.exe    # Windows arm64
 ```
+
+Linux-сборка arm64 собрана на Ubuntu 22.04 (glibc 2.35) и подходит для Raspberry Pi OS
+64-bit; на 32-разрядной Raspberry Pi OS используйте Docker или запуск из исходников.
 
 ## 🔑 Настройка доступа
 
