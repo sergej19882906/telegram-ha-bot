@@ -1,0 +1,6 @@
+services:
+  ha-telegram-bot:
+    build: .
+    container_name: ha-telegram-bot
+    restart: unless-stopped
+    env_file: .env

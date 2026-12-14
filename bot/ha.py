@@ -1,0 +1,100 @@
+"""Асинхронный клиент REST API Home Assistant."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+import aiohttp
+
+
+class HomeAssistantError(Exception):
+    """Ошибка API Home Assistant (неверный токен, 404 и т.п.)."""
+
+
+class HomeAssistantConnectionError(HomeAssistantError):
+    """Нет связи с сервером Home Assistant."""
+
+
+class HomeAssistantClient:
+    """Тонкая обёртка над /api/states и /api/services."""
+
+    def __init__(self, base_url: str, token: str, timeout: float = 10.0) -> None:
+        self._base = base_url.rstrip("/")
+        self._token = token
+        self._timeout = aiohttp.ClientTimeout(total=timeout)
+        self._session: aiohttp.ClientSession | None = None
+
+    async def close(self) -> None:
+        if self._session and not self._session.closed:
+            await self._session.close()
+
+    async def _ensure_session(self) -> aiohttp.ClientSession:
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession(
+                headers={"Authorization": f"Bearer {self._token}"},
+                timeout=self._timeout,
+            )
+        return self._session
+
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        payload: dict[str, Any] | None = None,
+        ok_404: bool = False,
+    ) -> Any:
+        session = await self._ensure_session()
+        url = f"{self._base}{path}"
+        try:
+            async with session.request(method, url, json=payload) as resp:
+                if resp.status == 404 and ok_404:
+                    return None
+                if resp.status == 401:
+                    raise HomeAssistantError(
+                        "Home Assistant отклонил токен (HTTP 401) — проверьте HA_TOKEN"
+                    )
+                if resp.status == 404:
+                    raise HomeAssistantError(f"Home Assistant: путь не найден (HTTP 404): {path}")
+                resp.raise_for_status()
+                if resp.content_type and resp.content_type.startswith("application/json"):
+                    return await resp.json()
+                return await resp.text()
+        except asyncio.TimeoutError as e:
+            raise HomeAssistantConnectionError("Таймаут запроса к Home Assistant") from e
+        except aiohttp.ClientError as e:
+            raise HomeAssistantConnectionError(
+                f"Нет связи с Home Assistant ({type(e).__name__})"
+            ) from e
+
+    async def ping(self) -> dict[str, Any]:
+        """Быстрая проверка доступности API."""
+        return await self._request("GET", "/api/")
+
+    async def config(self) -> dict[str, Any]:
+        """Конфигурация HA: версия, имя дома и т.д."""
+        return await self._request("GET", "/api/config")
+
+    async def states(self) -> list[dict[str, Any]]:
+        """Все сущности и их состояния."""
+        return await self._request("GET", "/api/states")
+
+    async def state(self, entity_id: str) -> dict[str, Any] | None:
+        """Состояние одной сущности (None, если не найдена)."""
+        return await self._request("GET", f"/api/states/{entity_id}", ok_404=True)
+
+    async def call_service(
+        self,
+        domain: str,
+        service: str,
+        entity_id: str | None = None,
+        **data: Any,
+    ) -> list[dict[str, Any]]:
+        """Вызов сервиса, например light.turn_on."""
+        payload: dict[str, Any] = {}
+        if entity_id:
+            payload["entity_id"] = entity_id
+        payload.update(data)
+        result = await self._request("POST", f"/api/services/{domain}/{service}", payload=payload)
+        return result if isinstance(result, list) else []

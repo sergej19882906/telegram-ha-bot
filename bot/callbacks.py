@@ -1,0 +1,65 @@
+"""Сборка callback_data (лимит Telegram — 64 байта).
+
+entity_id заменяется коротким хэшем, полные идентификаторы
+хранятся в реестре на время работы бота.
+"""
+
+from __future__ import annotations
+
+import hashlib
+
+SEP = "|"
+
+KIND_MENU = "M"        # главное меню
+KIND_SECTION = "S"     # список раздела: S|<section>|<page>
+KIND_TECH = "T"        # статус системы
+KIND_VIEW = "V"        # карточка устройства: V|<hash>|<section>|<page>
+KIND_ACTION = "A"      # действие: A|<hash>|<action>|<arg>|<section>|<page>
+KIND_CONFIRM = "C"     # подтверждённое действие (замки): C|...
+KIND_NOOP = "X"        # пустая кнопка-заглушка
+
+_registry: dict[str, str] = {}
+
+
+def eid_token(entity_id: str) -> str:
+    """Короткий стабильный код сущности + регистрация в реестре."""
+    token = hashlib.blake2b(entity_id.encode("utf-8"), digest_size=5).hexdigest()
+    _registry[token] = entity_id
+    return token
+
+
+def resolve(token: str) -> str | None:
+    return _registry.get(token)
+
+
+def menu_cb() -> str:
+    return KIND_MENU
+
+
+def tech_cb() -> str:
+    return KIND_TECH
+
+
+def noop_cb() -> str:
+    return KIND_NOOP
+
+
+def section_cb(section: str, page: int) -> str:
+    return SEP.join((KIND_SECTION, section, str(page)))
+
+
+def view_cb(entity_id: str, section: str, page: int) -> str:
+    return SEP.join((KIND_VIEW, eid_token(entity_id), section, str(page)))
+
+
+def action_cb(
+    entity_id: str,
+    action: str,
+    arg: str,
+    section: str,
+    page: int,
+    *,
+    confirm: bool = False,
+) -> str:
+    kind = KIND_CONFIRM if confirm else KIND_ACTION
+    return SEP.join((kind, eid_token(entity_id), action, arg, section, str(page)))

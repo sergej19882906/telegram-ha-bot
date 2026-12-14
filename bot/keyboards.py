@@ -1,0 +1,174 @@
+"""Inline-клавиатуры: главное меню, списки разделов, карточки устройств."""
+
+from __future__ import annotations
+
+import math
+
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.utils.keyboard import InlineKeyboardBuilder
+
+from . import callbacks as cbx
+from .icons import icon
+from .sections import PAGE_SIZE, SECTION_ORDER, SECTION_TITLES
+from .widgets import dot, fmt_num, short
+
+
+def row_label(state: dict) -> str:
+    """Подпись кнопки устройства в списке раздела."""
+    eid = state.get("entity_id", "")
+    domain = eid.split(".", 1)[0]
+    attrs = state.get("attributes") or {}
+    name = attrs.get("friendly_name") or eid.split(".", 1)[-1].replace("_", " ")
+    st = state.get("state", "unknown")
+    ic = icon(state)
+    if domain == "sensor" and st not in ("unavailable", "unknown"):
+        unit = f" {attrs['unit']}" if attrs.get("unit") else ""
+        value = short(f"{st}{unit}", 12)
+        return f"{ic} {short(name, 18)} · {value}"
+    return f"{ic} {short(name, 22)} {dot(st)}"
+
+
+def main_menu() -> InlineKeyboardMarkup:
+    b = InlineKeyboardBuilder()
+    for key in SECTION_ORDER:
+        ic, title = SECTION_TITLES[key]
+        b.button(text=f"{ic} {title}", callback_data=cbx.section_cb(key, 1))
+    b.button(text="⚙️ Статус системы", callback_data=cbx.tech_cb())
+    b.button(text="🔄 Обновить", callback_data=cbx.menu_cb())
+    b.adjust(2, 2, 2, 2, 1, 2)
+    return b.as_markup()
+
+
+def section_kb(section: str, states: list[dict], page: int) -> InlineKeyboardMarkup:
+    b = InlineKeyboardBuilder()
+    total = len(states)
+    pages = max(1, math.ceil(total / PAGE_SIZE))
+    page = min(max(1, page), pages)
+    chunk = states[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]
+
+    for s in chunk:
+        b.button(text=row_label(s), callback_data=cbx.view_cb(s["entity_id"], section, page))
+    sizes = [1] * len(chunk)
+    if pages > 1:
+        b.button(text="◀️", callback_data=cbx.section_cb(section, page - 1) if page > 1 else cbx.noop_cb())
+        b.button(text=f"· {page}/{pages} ·", callback_data=cbx.noop_cb())
+        b.button(text="▶️", callback_data=cbx.section_cb(section, page + 1) if page < pages else cbx.noop_cb())
+        sizes.append(3)
+    if sizes:
+        b.adjust(*sizes)
+    b.row(InlineKeyboardButton(text="🏠 Меню", callback_data=cbx.menu_cb()))
+    return b.as_markup()
+
+
+def entity_kb(
+    state: dict,
+    section: str,
+    page: int,
+    *,
+    confirm: bool = False,
+) -> InlineKeyboardMarkup:
+    """Клавиатура карточки устройства. confirm=True — режим подтверждения (замки)."""
+    eid = state["entity_id"]
+    domain = eid.split(".", 1)[0]
+    attrs = state.get("attributes") or {}
+    st = state.get("state", "unknown")
+    dead = st in ("unavailable", "unknown")
+    rows: list[list[InlineKeyboardButton]] = []
+
+    def B(text: str, action: str | None = None, arg: str = "") -> InlineKeyboardButton:
+        if action is None:
+            return InlineKeyboardButton(text=text, callback_data=cbx.noop_cb())
+        return InlineKeyboardButton(
+            text=text,
+            callback_data=cbx.action_cb(eid, action, arg, section, page, confirm=confirm),
+        )
+
+    if not dead:
+        if domain == "light":
+            rows.append([B("🔴 Выключить", "toggle") if st == "on" else B("🟢 Включить", "toggle")])
+            if st == "on":
+                raw_b = attrs.get("brightness")
+                if raw_b is not None:
+                    pct = max(1, min(100, round(int(raw_b) / 255 * 100)))
+                    rows.append([B("➖", "bri", "-10"), B(f"{pct}%"), B("➕", "bri", "+10")])
+                    rows.append([
+                        B("25%", "bri", "25"), B("50%", "bri", "50"),
+                        B("75%", "bri", "75"), B("100%", "bri", "100"),
+                    ])
+                modes = attrs.get("supported_color_modes") or []
+                if "color_temp" in modes:
+                    rows.append([
+                        B("🌙 Тёплый", "ct", "2700"), B("☁️ Нейтр.", "ct", "4000"),
+                        B("☀️ Холодный", "ct", "6500"),
+                    ])
+        elif domain in ("switch", "input_boolean", "siren", "valve"):
+            rows.append([B("🔴 Выключить", "toggle") if st == "on" else B("🟢 Включить", "toggle")])
+        elif domain == "fan":
+            rows.append([B("⏹ Стоп", "toggle") if st == "on" else B("🟢 Пуск", "toggle")])
+            if st == "on":
+                rows.append([
+                    B("25%", "bri", "25"), B("50%", "bri", "50"),
+                    B("75%", "bri", "75"), B("100%", "bri", "100"),
+                ])
+        elif domain == "climate":
+            tgt = attrs.get("temperature")
+            tgt_label = fmt_num(tgt, "°") if tgt is not None else "—"
+            rows.append([B("➖ 0.5°", "temp", "-0.5"), B(f"🎯 {tgt_label}"), B("➕ 0.5°", "temp", "+0.5")])
+            available = attrs.get("hvac_modes") or []
+            mode_defs = [
+                ("auto", "🤖 Авто"), ("heat", "🔥 Обогрев"), ("cool", "❄️ Охлажд."),
+                ("dry", "💨 Осушение"), ("fan_only", "🌬 Вентиляция"),
+                ("heat_cool", "🔀 Обогрев+охл."), ("off", "⏹ Выкл"),
+            ]
+            mode_btns = [B(text, "hvac", mode) for mode, text in mode_defs if mode in available]
+            for i in range(0, len(mode_btns), 3):
+                rows.append(mode_btns[i:i + 3])
+        elif domain == "cover":
+            rows.append([
+                B("⬆️ Открыть", "op", "open"), B("⏹ Стоп", "op", "stop"),
+                B("⬇️ Закрыть", "op", "close"),
+            ])
+            if attrs.get("current_position") is not None:
+                rows.append([B("25%", "pos", "25"), B("50%", "pos", "50"), B("75%", "pos", "75")])
+        elif domain == "media_player":
+            rows.append([B("⏮", "op", "prev"), B("⏯", "op", "playpause"), B("⏭", "op", "next")])
+            rows.append([B("🔉", "op", "voldown"), B("🔊", "op", "volup"), B("🔇", "op", "mute")])
+        elif domain == "lock":
+            if st == "locked":
+                rows.append([B("❗ Точно открыть?", "unlock") if confirm else B("🔓 Открыть", "ask", "unlock")])
+            elif st == "unlocked":
+                rows.append([B("🔒 Запереть", "lock")])
+        elif domain in ("scene", "script"):
+            rows.append([B("▶️ Запустить", "run")])
+        elif domain == "button":
+            rows.append([B("🔘 Нажать", "run")])
+        elif domain == "vacuum":
+            rows.append([
+                B("▶️ Пуск", "op", "start"), B("⏸ Пауза", "op", "pause"),
+                B("🏠 На базу", "op", "home"),
+            ])
+
+    rows.append([
+        InlineKeyboardButton(text="🔄 Обновить", callback_data=cbx.view_cb(eid, section, page)),
+        InlineKeyboardButton(text="⬅️ К списку", callback_data=cbx.section_cb(section, page)),
+    ])
+    rows.append([InlineKeyboardButton(text="🏠 Меню", callback_data=cbx.menu_cb())])
+
+    b = InlineKeyboardBuilder()
+    for r in rows:
+        b.row(*r)
+    return b.as_markup()
+
+
+def tech_kb() -> InlineKeyboardMarkup:
+    b = InlineKeyboardBuilder()
+    b.row(InlineKeyboardButton(text="🔄 Обновить", callback_data=cbx.tech_cb()))
+    b.row(InlineKeyboardButton(text="🏠 Меню", callback_data=cbx.menu_cb()))
+    return b.as_markup()
+
+
+def error_kb(retry_cb: str = "") -> InlineKeyboardMarkup:
+    b = InlineKeyboardBuilder()
+    b.row(InlineKeyboardButton(text="🔄 Повторить", callback_data=retry_cb or cbx.menu_cb()))
+    b.row(InlineKeyboardButton(text="🏠 Меню", callback_data=cbx.menu_cb()))
+    return b.as_markup()

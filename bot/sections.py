@@ -1,0 +1,34 @@
+"""Разделы меню: порядок, заголовки и домены сущностей."""
+
+from __future__ import annotations
+
+SECTION_TITLES: dict[str, tuple[str, str]] = {
+    "lights": ("💡", "Свет"),
+    "climate": ("🌡", "Климат"),
+    "switches": ("🔌", "Розетки"),
+    "sensors": ("📊", "Датчики"),
+    "covers": ("🪟", "Шторы"),
+    "media": ("📺", "Медиа"),
+    "scenes": ("🎭", "Сцены"),
+    "security": ("🔐", "Охрана"),
+    "devices": ("🌀", "Устройства"),
+}
+
+SECTION_ORDER: list[str] = [
+    "lights", "climate", "switches", "sensors", "covers",
+    "media", "scenes", "security", "devices",
+]
+
+SECTION_DOMAINS: dict[str, tuple[str, ...]] = {
+    "lights": ("light",),
+    "climate": ("climate",),
+    "switches": ("switch", "input_boolean"),
+    "sensors": ("sensor", "binary_sensor", "weather"),
+    "covers": ("cover",),
+    "media": ("media_player",),
+    "scenes": ("scene", "script"),
+    "security": ("lock", "alarm_control_panel"),
+    "devices": ("fan", "vacuum", "button", "siren", "valve", "remote", "humidifier", "water_heater"),
+}
+
+PAGE_SIZE = 6  # устройств на одной странице списка
