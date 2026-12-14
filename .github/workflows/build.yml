@@ -1,0 +1,76 @@
+name: Build binaries
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to build (empty = current branch)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.os_name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            os_name: linux
+          - os: windows-latest
+            os_name: windows
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Render tests
+        run: python -X utf8 tests/test_render.py
+
+      - name: Build executable
+        run: pyinstaller --onefile --clean --name telegram-ha-bot launcher.py
+
+      - name: Stage and pack
+        shell: bash
+        run: |
+          mkdir -p stage
+          if [ -f dist/telegram-ha-bot.exe ]; then
+            cp dist/telegram-ha-bot.exe stage/
+          else
+            cp dist/telegram-ha-bot stage/
+          fi
+          cp .env.example README.md stage/
+          python -c "import shutil; shutil.make_archive('telegram-ha-bot-${{ matrix.os_name }}-x64', 'zip', 'stage')"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: telegram-ha-bot-${{ matrix.os_name }}-x64
+          path: telegram-ha-bot-${{ matrix.os_name }}-x64.zip
+
+      - name: Attach to release
+        if: ${{ github.event_name == 'release' || inputs.tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        shell: bash
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --generate-notes
+          gh release upload "$TAG" "telegram-ha-bot-${{ matrix.os_name }}-x64.zip" --repo "$GITHUB_REPOSITORY" --clobber

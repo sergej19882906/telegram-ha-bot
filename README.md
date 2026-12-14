@@ -90,6 +90,18 @@ python -m bot
 docker compose up -d --build
 ```
 
+### Готовые бинарники
+
+В [Releases](https://github.com/sergej19882906/telegram-ha-bot/releases) собираются
+`telegram-ha-bot-windows-x64.zip` и `telegram-ha-bot-linux-x64.zip` — GitHub Actions
+собирает их при публикации релиза (PyInstaller, один файл, вместе с `.env.example` и README).
+Распакуйте, положите рядом `.env` (по образцу `.env.example`) и запустите:
+
+```bash
+./telegram-ha-bot         # Linux (x86-64, собран на Ubuntu)
+.\telegram-ha-bot.exe    # Windows (x64)
+```
+
 ## 🔑 Настройка доступа
 
 - `ALLOWED_USER_IDS=` (пусто) — бот открыт всем. Для первого запуска это удобно.
@@ -140,6 +152,7 @@ telegram-ha-bot/
 │   ├── sections.py    # разделы меню
 │   ├── callbacks.py   # компактные callback_data (≤64 байт)
 │   └── widgets.py     # бары, точки, форматирование
+├── launcher.py        # точка входа для PyInstaller
 ├── tests/test_render.py
 ├── requirements.txt
 ├── Dockerfile · docker-compose.yml
