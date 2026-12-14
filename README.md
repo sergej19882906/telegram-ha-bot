@@ -1,5 +1,7 @@
 # 🏠 HA Telegram Bot
 
+[![Tests](https://github.com/sergej19882906/telegram-ha-bot/actions/workflows/tests.yml/badge.svg)](https://github.com/sergej19882906/telegram-ha-bot/actions/workflows/tests.yml)
+
 Telegram-бот-пульт для умного дома на [Home Assistant](https://www.home-assistant.io/):
 эмодзи-меню, живые карточки устройств и управление прямо из чата. Без вебхуков и
 лишних зависимостей — Python + aiogram + REST API Home Assistant.
