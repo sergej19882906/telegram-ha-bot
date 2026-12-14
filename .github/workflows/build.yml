@@ -28,7 +28,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          # Собираем всегда из текущей ветки запуска; inputs.tag — только релиз-получатель:
+          # в старых тегах build.yml/launcher.py может ещё не быть.
+          ref: ${{ github.ref }}
 
       - name: Set up Python 3.13
         uses: actions/setup-python@v5
