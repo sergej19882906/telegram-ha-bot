@@ -3,3 +3,4 @@ __pycache__/
 tests/
 .git/
 .venv/
+state.json

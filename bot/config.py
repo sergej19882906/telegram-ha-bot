@@ -17,6 +17,7 @@ class Config:
     request_timeout: float = 10.0
     state_refresh_delay: float = 0.4  # пауза перед перечитыванием состояния после действия
     watch_interval: float = 30.0      # период опроса слежения, сек
+    state_file: str = "state.json"    # файл состояния рядом с .env
 
     @classmethod
     def load(cls) -> "Config":
@@ -40,4 +41,5 @@ class Config:
             ha_token=ha_token,
             allowed_user_ids=allowed,
             watch_interval=max(5.0, watch_interval),
+            state_file=(os.getenv("STATE_FILE") or "state.json").strip() or "state.json",
         )

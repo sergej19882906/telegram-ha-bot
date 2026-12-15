@@ -13,12 +13,44 @@ from . import callbacks as cbx
 from .cards import label
 from .ha import HomeAssistantClient, HomeAssistantConnectionError
 from .icons import icon
+from .storage import StateStore
 from .widgets import esc, fmt_num, short
 
 log = logging.getLogger(__name__)
 
 watches: dict[str, dict] = {}      # entity_id -> {"section": str, "chats": set[int]}
 last_values: dict[str, str] = {}   # entity_id -> последнее виденное состояние
+_store: StateStore | None = None
+
+
+def init_store(store: StateStore | None) -> None:
+    """Подключить хранилище и восстановить подписки после перезапуска."""
+    global _store
+    _store = store
+    if store is None:
+        return
+    restored = 0
+    for entity_id, data in store.get_watches().items():
+        chats = {int(c) for c in data.get("chats", []) if isinstance(c, (int, str)) and str(c).lstrip("-").isdigit()}
+        section = str(data.get("section", ""))
+        if not chats:
+            continue
+        watches[entity_id] = {"section": section, "chats": chats}
+        restored += 1
+    if restored:
+        log.info("Восстановлено подписок на слежение: %d", restored)
+
+
+def _persist(entity_id: str) -> None:
+    """Сохранить или удалить подписку в хранилище."""
+    if _store is None:
+        return
+    entry = watches.get(entity_id)
+    if entry is None or not entry["chats"]:
+        _store.remove_watch(entity_id)
+    else:
+        _store.set_watch(entity_id, entry["section"], sorted(entry["chats"]))
+    _store.flush()
 
 
 def subscribe(entity_id: str, section: str, chat_id: int) -> None:
@@ -26,6 +58,7 @@ def subscribe(entity_id: str, section: str, chat_id: int) -> None:
     if section:
         entry["section"] = section
     entry["chats"].add(chat_id)
+    _persist(entity_id)
 
 
 def unsubscribe(entity_id: str, chat_id: int) -> bool:
@@ -36,6 +69,7 @@ def unsubscribe(entity_id: str, chat_id: int) -> bool:
     if not entry["chats"]:
         watches.pop(entity_id, None)
         last_values.pop(entity_id, None)
+    _persist(entity_id)
     return True
 
 
@@ -69,6 +103,8 @@ async def run_watcher(bot: Bot, ha: HomeAssistantClient, interval: float) -> Non
     while True:
         try:
             await asyncio.sleep(interval)
+            if _store is not None:
+                _store.flush()
             if not watches:
                 continue
             states = {s.get("entity_id"): s for s in await ha.states()}

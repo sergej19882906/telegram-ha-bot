@@ -277,6 +277,8 @@ async def on_callback(cbq: CallbackQuery, cfg: Config, ha: HomeAssistantClient) 
             await cbq.answer("⚠️ Внутренняя ошибка, попробуйте ещё раз", show_alert=True)
         except Exception:
             pass
+    finally:
+        cbx.flush_state()
 
 
 async def show_section(

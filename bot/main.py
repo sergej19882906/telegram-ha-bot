@@ -10,9 +10,12 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.types import BotCommand
 
+from . import callbacks as cbx
+from . import watcher
 from .config import Config
 from .ha import HomeAssistantClient, HomeAssistantError
 from .handlers import router
+from .storage import StateStore
 from .watcher import run_watcher
 
 log = logging.getLogger("bot")
@@ -38,6 +41,12 @@ async def main() -> None:
         raise SystemExit("❌ Не задан HA_TOKEN — создайте долгосрочный токен в Home Assistant и впишите его в .env")
 
     ha = HomeAssistantClient(cfg.ha_base_url, cfg.ha_token, timeout=cfg.request_timeout)
+
+    store = StateStore(cfg.state_file)
+    store.load()
+    cbx.init_store(store)
+    watcher.init_store(store)
+
     try:
         await ha.ping()
         log.info("Home Assistant отвечает: %s", cfg.ha_base_url)
@@ -58,6 +67,7 @@ async def main() -> None:
         await dp.start_polling(bot, cfg=cfg, ha=ha)
     finally:
         watch_task.cancel()
+        store.flush()
         await ha.close()
         try:
             await bot.session.close()

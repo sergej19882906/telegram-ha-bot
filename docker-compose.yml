@@ -4,3 +4,12 @@ services:
     container_name: ha-telegram-bot
     restart: unless-stopped
     env_file: .env
+    environment:
+      # Состояние (реестр кнопок, подписки) — в именованный том, чтобы
+      # переживать пересборку контейнера
+      STATE_FILE: /data/state.json
+    volumes:
+      - bot-state:/data
+
+volumes:
+  bot-state:

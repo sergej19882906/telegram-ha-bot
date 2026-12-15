@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import hashlib
 
+from .storage import StateStore
+
 SEP = "|"
 
 KIND_MENU = "M"        # главное меню
@@ -22,17 +24,44 @@ KIND_TURNOFF = "O"     # карточка «Всё выключить» (под�
 KIND_TURNOFF_GO = "OC" # выполнить массовое выключение
 
 _registry: dict[str, str] = {}
+_store: StateStore | None = None
+
+
+def init_store(store: StateStore | None) -> None:
+    """Подключить хранилище: токены и entity_id переживут перезапуск бота."""
+    global _store
+    _store = store
+    if store is not None:
+        for token, entity_id in store.get_callbacks().items():
+            _registry.setdefault(token, entity_id)
+
+
+def flush_state() -> None:
+    """Записать накопленные изменения реестра на диск."""
+    if _store is not None:
+        _store.flush()
 
 
 def eid_token(entity_id: str) -> str:
     """Короткий стабильный код сущности + регистрация в реестре."""
     token = hashlib.blake2b(entity_id.encode("utf-8"), digest_size=5).hexdigest()
     _registry[token] = entity_id
+    if _store is not None:
+        _store.set_callback(token, entity_id)
     return token
 
 
 def resolve(token: str) -> str | None:
-    return _registry.get(token)
+    """Разрешить токен в entity_id (с учётом сохранённых на диске)."""
+    entity_id = _registry.get(token)
+    if entity_id is not None:
+        return entity_id
+    if _store is not None:
+        entity_id = _store.get_callback(token)
+        if entity_id is not None:
+            _registry[token] = entity_id
+            return entity_id
+    return None
 
 
 def menu_cb() -> str:
