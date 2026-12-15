@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 
-from aiogram import F, Router
+from aiogram import Bot, F, Router
 from aiogram.dispatcher.middlewares.base import BaseMiddleware
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.fsm.storage.base import StorageKey
 from aiogram.types import (
     BufferedInputFile,
     CallbackQuery,
@@ -20,18 +20,18 @@ from aiogram.types import (
     Message,
 )
 
+from . import actions, alerts, cards, energy, keyboards, logbook, timers, watcher
 from . import callbacks as cbx
-from . import cards, keyboards, watcher
 from .config import Config
 from .ha import HomeAssistantClient, HomeAssistantError
 from .sections import SECTION_DOMAINS
-from .widgets import esc, fmt_num, short
+from .storage import StateStore
+from .widgets import esc, short
 
 log = logging.getLogger(__name__)
 router = Router(name="main")
 
 START_TIME = time.monotonic()
-NO_PREVIEW = {"is_disabled": True}
 
 PRIVATE_CHAT = F.chat.type == "private"
 
@@ -58,7 +58,7 @@ class AuthMiddleware(BaseMiddleware):
                     f"Ваш Telegram ID: <code>{uid}</code>\n"
                     "Добавьте его в ALLOWED_USER_IDS в .env и перезапустите бота."
                 )
-            return
+            return None
         return await handler(event, data)
 
 
@@ -103,7 +103,7 @@ async def _show(
         msg = target_cb.message
         if isinstance(msg, Message):
             try:
-                await msg.edit_text(text, reply_markup=kb, link_preview_options=NO_PREVIEW)
+                await msg.edit_text(text, reply_markup=kb)
                 return
             except TelegramBadRequest as e:
                 if "message is not modified" in str(e).lower():
@@ -111,11 +111,11 @@ async def _show(
                 log.warning("Не удалось отредактировать сообщение: %s", e)
         chat_id = msg.chat.id if msg is not None else target_cb.from_user.id
         await target_cb.bot.send_message(
-            chat_id, text, reply_markup=kb, link_preview_options=NO_PREVIEW
+            chat_id, text, reply_markup=kb
         )
         return
     if target_msg is not None:
-        await target_msg.answer(text, reply_markup=kb, link_preview_options=NO_PREVIEW)
+        await target_msg.answer(text, reply_markup=kb)
 
 
 async def _home_or_error(message: Message, ha: HomeAssistantClient) -> None:
@@ -125,13 +125,10 @@ async def _home_or_error(message: Message, ha: HomeAssistantClient) -> None:
     except HomeAssistantError as e:
         text = f"⚠️ <b>Home Assistant недоступен</b>\n\n{esc(str(e))}"
         kb = keyboards.error_kb(cbx.menu_cb())
-    await message.answer(text, reply_markup=kb, link_preview_options=NO_PREVIEW)
+    await message.answer(text, reply_markup=kb)
 
 
-async def _prompt_search_chat(bot, chat_id: int, user_id: int) -> None:  # noqa: ANN001
-    key = StorageKey(user_id=user_id, chat_id=chat_id, bot_id=bot.id)
-    ctx = FSMContext(bot=bot, key=key)
-    await ctx.set_state(SearchStates.waiting_query)
+async def _prompt_search_chat(bot: Bot, chat_id: int) -> None:  # noqa: ANN001
     await bot.send_message(
         chat_id,
         "🔍 <b>Поиск устройств</b>\n\nВведите название или часть — например «люстра», «датчик», «кухня».",
@@ -141,14 +138,36 @@ async def _prompt_search_chat(bot, chat_id: int, user_id: int) -> None:  # noqa:
 async def _turnoff_targets(ha: HomeAssistantClient) -> tuple[list[str], list[str]]:
     states = await ha.states()
     lights = [
-        s.get("entity_id") for s in states
+        str(s.get("entity_id")) for s in states
         if s.get("entity_id", "").startswith("light.") and s.get("state") == "on"
     ]
     fans = [
-        s.get("entity_id") for s in states
+        str(s.get("entity_id")) for s in states
         if s.get("entity_id", "").startswith("fan.") and s.get("state") == "on"
     ]
     return lights, fans
+
+
+def _alert_spec(store: StateStore | None, entity_id: str) -> dict | None:
+    """Активный порог для сущности (из state.json или alerts.json)."""
+    if store is not None:
+        spec = store.get_alerts().get(entity_id)
+        if spec:
+            return spec
+    return alerts.load_file(_alerts_file()).get(entity_id)
+
+
+def _alerts_file() -> str:
+    return os.getenv("ALERTS_FILE") or "alerts.json"
+
+
+def _timers_note(entity_id: str) -> str:
+    """Человекочитаемая сводка по активным таймерам сущности."""
+    items = timers.for_entity(entity_id)
+    if not items:
+        return ""
+    parts = [f"выключение через {timers.fmt_remaining(t)}" for t in items]
+    return "таймер: " + ", ".join(parts)
 
 
 # ─────────────────────────── Команды и входящие ───────────────────────────
@@ -178,7 +197,7 @@ async def cmd_status(message: Message, cfg: Config, ha: HomeAssistantClient) -> 
     except HomeAssistantError as e:
         text = f"⚠️ <b>Home Assistant недоступен</b>\n\n{esc(str(e))}"
         kb = keyboards.error_kb(cbx.tech_cb())
-    await message.answer(text, reply_markup=kb, link_preview_options=NO_PREVIEW)
+    await message.answer(text, reply_markup=kb)
 
 
 @router.message(StateFilter(SearchStates.waiting_query), PRIVATE_CHAT)
@@ -202,7 +221,6 @@ async def search_query(message: Message, state: FSMContext, ha: HomeAssistantCli
     await message.answer(
         cards.search_text(query, matches),
         reply_markup=keyboards.search_kb(matches),
-        link_preview_options=NO_PREVIEW,
     )
 
 
@@ -216,7 +234,13 @@ async def fallback(message: Message, state: FSMContext, ha: HomeAssistantClient)
 
 
 @router.callback_query()
-async def on_callback(cbq: CallbackQuery, cfg: Config, ha: HomeAssistantClient) -> None:
+async def on_callback(
+    cbq: CallbackQuery,
+    cfg: Config,
+    ha: HomeAssistantClient,
+    store: StateStore,
+    state: FSMContext,
+) -> None:
     data = cbq.data or ""
     if data == cbx.KIND_NOOP:
         await cbq.answer()
@@ -235,29 +259,33 @@ async def on_callback(cbq: CallbackQuery, cfg: Config, ha: HomeAssistantClient) 
             )
             await cbq.answer("⚙️")
         elif data == cbx.KIND_FIND:
-            await _prompt_search_chat(cbq.bot, _chat_id(cbq), cbq.from_user.id)
+            await state.set_state(SearchStates.waiting_query)
+            await _prompt_search_chat(cbq.bot, _chat_id(cbq))
             await cbq.answer("🔍")
         elif data == cbx.KIND_TURNOFF:
             lights, fans = await _turnoff_targets(ha)
             await _show(cbq, None, cards.turnoff_text(len(lights), len(fans)), keyboards.turnoff_kb(bool(lights or fans)))
             await cbq.answer()
         elif data == cbx.KIND_TURNOFF_GO:
-            lights, fans = await _turnoff_targets(ha)
-            n = 0
-            if lights:
-                await ha.call_service("light", "turn_off", entity_id=lights)
-                n += len(lights)
-            if fans:
-                await ha.call_service("fan", "turn_off", entity_id=fans)
-                n += len(fans)
+            n_lights, n_fans = await actions.turn_off_all(ha)
             await asyncio.sleep(cfg.state_refresh_delay)
             await _show(cbq, None, await cards.main_menu_text(ha), keyboards.main_menu())
-            await cbq.answer(f"✅ Выключено: {n}")
+            await cbq.answer(f"✅ Выключено: {n_lights + n_fans}")
+        elif data == cbx.KIND_ENERGY:
+            await show_energy(cbq, ha)
+            await cbq.answer("⚡")
+        elif parts[0] == cbx.KIND_LOGBOOK and len(parts) == 3:
+            await show_logbook(cbq, parts[1], int(parts[2]), ha)
+            await cbq.answer()
+        elif parts[0] == cbx.KIND_THRESH and len(parts) == 6:
+            await handle_threshold(cbq, parts, ha, store)
+        elif parts[0] == cbx.KIND_TIMER and len(parts) == 5:
+            await handle_timer(cbq, parts, ha)
         elif parts[0] == cbx.KIND_SECTION and len(parts) == 3:
             await show_section(cbq, parts[1], int(parts[2]), ha)
             await cbq.answer()
         elif parts[0] in (cbx.KIND_VIEW, cbx.KIND_ACTION, cbx.KIND_CONFIRM):
-            await handle_entity(cbq, parts, ha, cfg)
+            await handle_entity(cbq, parts, ha, cfg, store)
         else:
             await cbq.answer()
     except HomeAssistantError as e:
@@ -297,6 +325,7 @@ async def render_entity(
     section: str,
     page: int,
     ha: HomeAssistantClient,
+    store: StateStore | None = None,
 ) -> None:
     eid = cbx.resolve(token)
     if eid is None:
@@ -321,9 +350,112 @@ async def render_entity(
             log.warning("История для %s недоступна: %s", eid, e)
     await _show(
         cbq, None,
-        cards.entity_text(state, history=history),
-        keyboards.entity_kb(state, section, page, watched=watcher.is_watched(eid, _chat_id(cbq))),
+        cards.entity_text(state, history=history, alert_spec=_alert_spec(store, eid),
+                          timers_note=_timers_note(eid)),
+        keyboards.entity_kb(
+            state, section, page,
+            watched=watcher.is_watched(eid, _chat_id(cbq)),
+            alert_spec=_alert_spec(store, eid),
+            timers_active=len(timers.for_entity(eid)),
+        ),
     )
+
+
+async def show_energy(cbq: CallbackQuery, ha: HomeAssistantClient) -> None:
+    """Карточка энергии: текущее потребление и расход за сутки."""
+    states = await ha.states()
+    energy_sensors, power_sensors = energy.collect(states)
+    ids = [
+        str(s["entity_id"]) for s in (energy_sensors + power_sensors) if s.get("entity_id")
+    ]
+    stats = await energy.statistics(ha, ids, hours=24)
+    await _show(cbq, None, energy.energy_text(states, stats), keyboards.energy_kb())
+
+
+async def show_logbook(
+    cbq: CallbackQuery,
+    key: str,
+    page: int,
+    ha: HomeAssistantClient,
+) -> None:
+    """Журнал событий с фильтрами."""
+    rows = await logbook.fetch(ha, hours=24)
+    states = await ha.states()
+    classes = {
+        str(s.get("entity_id")): str((s.get("attributes") or {}).get("device_class", ""))
+        for s in states
+        if s.get("entity_id")
+    }
+    rows = logbook.filter_events(rows, key, classes)
+    pages = max(1, (len(rows) + logbook.PAGE_SIZE - 1) // logbook.PAGE_SIZE)
+    page = min(max(1, page), pages)
+    await _show(
+        cbq, None,
+        logbook.logbook_text(rows, key, page),
+        keyboards.logbook_kb(key, page, pages),
+    )
+
+
+async def handle_threshold(
+    cbq: CallbackQuery,
+    parts: list[str],
+    ha: HomeAssistantClient,
+    store: StateStore,
+) -> None:
+    """Установить или снять порог датчика."""
+    _, token, mode, value, section, page_raw = parts
+    page = int(page_raw)
+    eid = cbx.resolve(token)
+    if eid is None:
+        await cbq.answer("🔄 Список обновлён")
+        return
+    spec = dict(store.get_alerts().get(eid) or {})
+    if mode == "off":
+        store.remove_alert(eid)
+        spec = {}
+        toast = "⛔ Порог снят"
+    else:
+        spec[mode] = float(value)
+        store.set_alert(eid, spec)
+        toast = f"⚠️ Порог: {mode} {value}"
+    store.flush()
+    state = await ha.state(eid)
+    if state is None:
+        await cbq.answer("⚠️ Устройство не найдено", show_alert=True)
+        return
+    await _show(
+        cbq, None,
+        cards.entity_text(state, alert_spec=spec or None),
+        keyboards.entity_kb(state, section, page, alert_spec=spec or None),
+    )
+    await cbq.answer(toast)
+
+
+async def handle_timer(
+    cbq: CallbackQuery,
+    parts: list[str],
+    ha: HomeAssistantClient,
+) -> None:
+    """Запланировать отключение устройства."""
+    _, token, minutes, section, page_raw = parts
+    page = int(page_raw)
+    eid = cbx.resolve(token)
+    if eid is None:
+        await cbq.answer("🔄 Список обновлён")
+        return
+    state = await ha.state(eid)
+    if state is None:
+        await cbq.answer("⚠️ Устройство не найдено", show_alert=True)
+        return
+    domain = eid.split(".", 1)[0]
+    name = (state.get("attributes") or {}).get("friendly_name") or eid
+    timers.schedule(eid, int(minutes), _chat_id(cbq), label=name, domain=domain)
+    await _show(
+        cbq, None,
+        cards.entity_text(state, timers_note=_timers_note(eid)),
+        keyboards.entity_kb(state, section, page, timers_active=len(timers.for_entity(eid))),
+    )
+    await cbq.answer(f"⏱ Выключу через {minutes} мин")
 
 
 async def _send_snapshot(cbq: CallbackQuery, eid: str, ha: HomeAssistantClient) -> None:
@@ -338,7 +470,6 @@ async def _send_snapshot(cbq: CallbackQuery, eid: str, ha: HomeAssistantClient) 
         _chat_id(cbq),
         photo=BufferedInputFile(data, filename="snapshot.jpg"),
         caption=f"📷 <b>{esc(short(name, 40))}</b>",
-        link_preview_options=NO_PREVIEW,
     )
     await cbq.answer("📷 Снимок отправлен")
 
@@ -348,17 +479,18 @@ async def handle_entity(
     parts: list[str],
     ha: HomeAssistantClient,
     cfg: Config,
+    store: StateStore | None = None,
 ) -> None:
     kind = parts[0]
     if kind == cbx.KIND_VIEW and len(parts) == 4:
-        _, token, section, page = parts
-        await render_entity(cbq, token, section, int(page), ha)
+        _, token, section, page_raw = parts
+        await render_entity(cbq, token, section, int(page_raw), ha, store)
         await cbq.answer()
         return
 
     if kind in (cbx.KIND_ACTION, cbx.KIND_CONFIRM) and len(parts) == 6:
-        _, token, action, arg, section, page = parts
-        page = int(page)
+        _, token, action, arg, section, page_raw = parts
+        page = int(page_raw)
         eid = cbx.resolve(token)
         if eid is None:
             if section:
@@ -403,7 +535,7 @@ async def handle_entity(
             await cbq.answer(toast)
             return
 
-        toast = await apply_action(ha, eid, action, arg)
+        toast = await actions.apply_action(ha, eid, action, arg)
         await asyncio.sleep(cfg.state_refresh_delay)
         state = await ha.state(eid)
         if state is None:
@@ -421,94 +553,3 @@ async def handle_entity(
         return
 
     await cbq.answer()
-
-
-# ─────────────────────────── Действия ───────────────────────────
-
-
-async def apply_action(ha: HomeAssistantClient, eid: str, action: str, arg: str) -> str:
-    """Выполнить действие над сущностью и вернуть текст-уведомление."""
-    domain = eid.split(".", 1)[0]
-    state = await ha.state(eid)
-    if state is None:
-        return "⚠️ Устройство не найдено"
-    attrs = state.get("attributes") or {}
-
-    if action == "toggle":
-        await ha.call_service("homeassistant", "toggle", entity_id=eid)
-        return "✅ Переключено"
-
-    if action == "bri":
-        if arg[:1] in ("+", "-"):
-            if domain == "light":
-                raw = attrs.get("brightness")
-                cur = round(int(raw) / 255 * 100) if raw is not None else 100
-            elif domain == "fan":
-                cur = int(attrs.get("percentage") or 0)
-            else:
-                cur = 0
-            new = max(5, min(100, cur + int(arg)))
-        else:
-            new = max(1, min(100, int(arg)))
-        if domain == "light":
-            await ha.call_service("light", "turn_on", entity_id=eid, brightness_pct=new)
-        elif domain == "fan":
-            await ha.call_service("fan", "set_percentage", entity_id=eid, percentage=new)
-        else:
-            await ha.call_service("homeassistant", "toggle", entity_id=eid)
-        return f"✅ Уровень {new}%"
-
-    if action == "ct":
-        await ha.call_service("light", "turn_on", entity_id=eid, color_temp_kelvin=int(arg))
-        return "✅ Применено"
-
-    if action == "temp":
-        tgt = attrs.get("temperature")
-        base = float(tgt) if tgt is not None else (attrs.get("current_temperature") or 20.0)
-        new = round(base + float(arg), 1)
-        await ha.call_service("climate", "set_temperature", entity_id=eid, temperature=new)
-        return f"🎯 Цель: {fmt_num(new, '°')}"
-
-    if action == "hvac":
-        await ha.call_service("climate", "set_hvac_mode", entity_id=eid, hvac_mode=arg)
-        return "✅ Режим изменён"
-
-    if action == "op":
-        services = {
-            "cover": {"open": "open_cover", "stop": "stop_cover", "close": "close_cover"},
-            "media_player": {
-                "prev": "media_previous_track", "playpause": "media_play_pause",
-                "next": "media_next_track", "voldown": "volume_down",
-                "volup": "volume_up", "mute": "volume_mute",
-            },
-            "vacuum": {"start": "start", "pause": "pause", "home": "return_to_base"},
-        }
-        service = services.get(domain, {}).get(arg)
-        if service is None:
-            return "⚠️ Действие не поддерживается"
-        await ha.call_service(domain, service, entity_id=eid)
-        return "✅ Готово"
-
-    if action == "pos":
-        await ha.call_service("cover", "set_cover_position", entity_id=eid, position=int(arg))
-        return f"✅ Позиция {arg}%"
-
-    if action == "run":
-        if domain == "button":
-            await ha.call_service("button", "press", entity_id=eid)
-            return "✅ Нажато"
-        if domain == "automation":
-            await ha.call_service("automation", "trigger", entity_id=eid)
-            return "⚡ Автоматизация сработала"
-        await ha.call_service(domain, "turn_on", entity_id=eid)
-        return "✅ Запущено"
-
-    if action == "lock":
-        await ha.call_service("lock", "lock", entity_id=eid)
-        return "🔒 Заперто"
-
-    if action == "unlock":
-        await ha.call_service("lock", "unlock", entity_id=eid)
-        return "🔓 Открыто"
-
-    return "⚠️ Неизвестное действие"

@@ -1,15 +1,24 @@
-"""Фоновый мониторинг выбранных сущностей и push-уведомления об изменениях."""
+"""Фоновый мониторинг: смена состояний, пороги, тревожные датчики и таймеры.
+
+Тик цикла — 5 секунд (так вовремя срабатывают таймеры), полная проверка
+состояний — раз в interval секунд.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import time
+from typing import Any
 
 from aiogram import Bot
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
+from . import alerts as alerts_mod
 from . import callbacks as cbx
+from . import timers as timers_mod
 from .cards import label
 from .ha import HomeAssistantClient, HomeAssistantConnectionError
 from .icons import icon
@@ -18,8 +27,12 @@ from .widgets import esc, fmt_num, short
 
 log = logging.getLogger(__name__)
 
+TICK = 5.0  # период тика, сек
+
 watches: dict[str, dict] = {}      # entity_id -> {"section": str, "chats": set[int]}
 last_values: dict[str, str] = {}   # entity_id -> последнее виденное состояние
+breached: dict[str, bool] = {}     # entity_id -> нарушен ли порог
+critical_state: dict[str, str] = {}  # entity_id -> последнее состояние тревожного датчика
 _store: StateStore | None = None
 
 
@@ -69,6 +82,7 @@ def unsubscribe(entity_id: str, chat_id: int) -> bool:
     if not entry["chats"]:
         watches.pop(entity_id, None)
         last_values.pop(entity_id, None)
+        breached.pop(entity_id, None)
     _persist(entity_id)
     return True
 
@@ -76,6 +90,18 @@ def unsubscribe(entity_id: str, chat_id: int) -> bool:
 def is_watched(entity_id: str, chat_id: int) -> bool:
     entry = watches.get(entity_id)
     return bool(entry) and chat_id in entry["chats"]
+
+
+def notify_chats() -> set[int]:
+    """Кому слать тревожные уведомления: подписчики + ALERT_CHAT_IDS."""
+    chats: set[int] = set()
+    for entry in watches.values():
+        chats.update(entry["chats"])
+    raw = (os.getenv("ALERT_CHAT_IDS") or "").replace(";", ",")
+    for chunk in raw.replace(" ", "").split(","):
+        if chunk and chunk.lstrip("-").isdigit():
+            chats.add(int(chunk))
+    return chats
 
 
 def _fmt_val(value: str) -> str:
@@ -97,38 +123,142 @@ def _change_kb(entity_id: str, section: str) -> InlineKeyboardMarkup:
     return b.as_markup()
 
 
+async def _notify(bot: Bot, chats: set[int], text: str, kb: InlineKeyboardMarkup | None = None) -> None:
+    for chat in sorted(chats):
+        try:
+            await bot.send_message(chat, text, reply_markup=kb)
+        except Exception as e:
+            log.warning("Не удалось отправить уведомление в чат %s: %s", chat, e)
+
+
+# ─────────────────────────── проверки ───────────────────────────
+
+
+async def _check_changes(bot: Bot, states: dict[str, dict]) -> None:
+    """Уведомления об изменении состояния отслеживаемых сущностей."""
+    for eid in list(watches):
+        st = states.get(eid)
+        if not st:
+            continue
+        new_val = str(st.get("state", ""))
+        old_val = last_values.get(eid)
+        last_values[eid] = new_val
+        if old_val is None or old_val == new_val:
+            continue  # первый проход после подписки — только запоминаем
+        attrs = st.get("attributes") or {}
+        name = attrs.get("friendly_name") or eid.split(".", 1)[-1].replace("_", " ")
+        text = (
+            f"{icon(st)} <b>{esc(short(name, 32))}</b>\n"
+            f"{esc(_fmt_val(old_val))} → <b>{esc(_fmt_val(new_val))}</b>"
+        )
+        await _notify(bot, set(watches[eid]["chats"]), text, _change_kb(eid, watches[eid]["section"]))
+
+
+async def _check_thresholds(bot: Bot, ha: HomeAssistantClient, states: dict[str, dict]) -> None:
+    """Пороговые алерты для отслеживаемых датчиков."""
+    file_specs = alerts_mod.load_file(os.getenv("ALERTS_FILE") or "alerts.json")
+    store_specs = _store.get_alerts() if _store is not None else {}
+    for eid, spec in list(store_specs.items()) + list(file_specs.items()):
+        if eid not in watches:
+            continue
+        st = states.get(eid)
+        if not st:
+            continue
+        try:
+            value = float(str(st.get("state")).replace(",", "."))
+        except (TypeError, ValueError):
+            continue
+        was = breached.get(eid)
+        result = alerts_mod.check_numeric(value, spec, was)
+        if result is None:
+            continue
+        breached[eid] = result
+        if not result:
+            continue  # вернулось в норму
+        attrs = st.get("attributes") or {}
+        name = attrs.get("friendly_name") or eid
+        label_txt = spec.get("label") or name
+        text = (
+            f"⚠️ <b>Порог нарушен</b>\n"
+            f"<b>{esc(short(label_txt, 40))}</b>\n"
+            f"Значение: <b>{fmt_num(value)}</b> — {alerts_mod.describe_breach(value, spec)}"
+        )
+        kb = _change_kb(eid, watches.get(eid, {}).get("section", ""))
+        await _notify(bot, set(watches[eid]["chats"]), text, kb)
+        await _run_action(ha, spec)
+
+
+async def _run_action(ha: HomeAssistantClient, spec: dict[str, Any]) -> None:
+    """Авто-реакция на порог (например, отключить насос)."""
+    action = spec.get("action")
+    if not isinstance(action, dict):
+        return
+    domain = action.get("domain")
+    service = action.get("service")
+    target = action.get("entity_id")
+    if not domain or not service or not target:
+        return
+    try:
+        await ha.call_service(domain, service, entity_id=target)
+        log.info("Авто-действие выполнено: %s.%s (%s)", domain, service, target)
+    except Exception as e:
+        log.warning("Авто-действие %s.%s не выполнено: %s", domain, service, e)
+
+
+async def _check_critical(bot: Bot, states: dict[str, dict]) -> None:
+    """Тревожные бинарные датчики: протечка, дым, газ — всегда без подписки."""
+    chats = notify_chats()
+    if not chats:
+        return
+    for eid, st in states.items():
+        if not alerts_mod.is_critical(st):
+            continue
+        value = str(st.get("state", ""))
+        prev = critical_state.get(eid)
+        critical_state[eid] = value
+        if value != "on" or prev == "on":
+            continue
+        text = alerts_mod.critical_text(st)
+        await _notify(bot, chats, text, _change_kb(eid, ""))
+
+
+async def _check_timers(bot: Bot, ha: HomeAssistantClient) -> None:
+    """Выполнить таймеры, время которых наступило."""
+    for timer_id, spec in timers_mod.pending():
+        eid = str(spec.get("entity_id", ""))
+        domain = str(spec.get("domain") or eid.split(".", 1)[0])
+        service = str(spec.get("service") or "turn_off")
+        try:
+            await ha.call_service(domain, service, entity_id=eid)
+            name = spec.get("label") or eid
+            await _notify(
+                bot, {int(c) for c in spec.get("chats", [])},
+                f"⏱ <b>{esc(short(str(name), 40))}</b>\nвыключено по таймеру",
+            )
+        except Exception as e:
+            log.warning("Таймер %s не выполнен: %s", timer_id, e)
+        finally:
+            timers_mod.cancel(timer_id)
+
+
 async def run_watcher(bot: Bot, ha: HomeAssistantClient, interval: float) -> None:
-    """Раз в interval секунд проверяет наблюдаемые сущности и уведомляет об изменениях."""
-    log.info("Слежение активно (интервал %.0f с)", interval)
+    """Фоновый цикл: таймеры — каждые 5 с, состояния — раз в interval секунд."""
+    log.info("Слежение активно (проверка состояний раз в %.0f с)", interval)
+    last_check = 0.0
     while True:
         try:
-            await asyncio.sleep(interval)
+            await asyncio.sleep(TICK)
             if _store is not None:
                 _store.flush()
-            if not watches:
+            await _check_timers(bot, ha)
+            now = time.monotonic()
+            if now - last_check < interval:
                 continue
+            last_check = now
             states = {s.get("entity_id"): s for s in await ha.states()}
-            for eid in list(watches):
-                st = states.get(eid)
-                if not st:
-                    continue
-                new_val = str(st.get("state", ""))
-                old_val = last_values.get(eid)
-                last_values[eid] = new_val
-                if old_val is None or old_val == new_val:
-                    continue  # первый проход после подписки — только запоминаем
-                attrs = st.get("attributes") or {}
-                name = attrs.get("friendly_name") or eid.split(".", 1)[-1].replace("_", " ")
-                text = (
-                    f"{icon(st)} <b>{esc(short(name, 32))}</b>\n"
-                    f"{esc(_fmt_val(old_val))} → <b>{esc(_fmt_val(new_val))}</b>"
-                )
-                kb = _change_kb(eid, watches[eid]["section"])
-                for chat in list(watches[eid]["chats"]):
-                    try:
-                        await bot.send_message(chat, text, reply_markup=kb)
-                    except Exception as e:
-                        log.warning("Не удалось отправить уведомление в чат %s: %s", chat, e)
+            await _check_changes(bot, states)
+            await _check_thresholds(bot, ha, states)
+            await _check_critical(bot, states)
         except HomeAssistantConnectionError as e:
             log.warning("Слежение: нет связи с Home Assistant (%s)", e)
         except asyncio.CancelledError:

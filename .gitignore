@@ -6,3 +6,4 @@ build/
 dist/
 *.spec
 state.json
+alerts.json

@@ -1,0 +1,9 @@
+{
+  "_comment": "Скопируйте в alerts.json и правьте под себя. Подробности — в README.",
+  "sensor.living_room_temp": {"above": 26, "below": 18, "label": "В гостиной"},
+  "sensor.freezer_temp": {"above": -10, "label": "Морозильник"},
+  "sensor.water_leak": {
+    "label": "Протечка в санузле",
+    "action": {"domain": "switch", "service": "turn_off", "entity_id": "switch.water_pump"}
+  }
+}

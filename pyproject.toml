@@ -1,0 +1,52 @@
+[project]
+name = "telegram-ha-bot"
+version = "1.3.0"
+description = "Telegram-бот пульт для умного дома на Home Assistant"
+requires-python = ">=3.10"
+readme = "README.md"
+license = { text = "MIT" }
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+extend-exclude = ["build", "dist"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "C4", "RET", "PTH"]
+ignore = [
+  "E501",    # длина строк контролируется отдельно
+  "B008",    # вызовы в аргументах — допустимы
+  "SIM105",  # contextlib.suppress местами менее читаем
+  "RET504",  # присваивание результата перед return — читаемее
+  "PTH123",  # os.path — привычнее pathlib в части кода
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "PLC0415", "PTH"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["bot"]
+
+[tool.mypy]
+python_version = "3.10"
+ignore_missing_imports = true
+warn_unused_configs = true
+exclude = ["^build/", "^dist/"]
+files = ["bot"]
+
+[[tool.mypy.overrides]]
+module = "bot.handlers"
+# aiogram-типизация: разные версии SDK по-разному описывают параметры
+disable_error_code = ["arg-type", "union-attr", "call-arg", "assignment", "misc", "index", "no-any-return"]
+
+[[tool.mypy.overrides]]
+module = "bot.watcher"
+disable_error_code = ["arg-type", "union-attr", "assignment", "index", "no-any-return"]
+
+[[tool.mypy.overrides]]
+module = "bot.cards"
+disable_error_code = ["arg-type", "assignment", "index", "no-any-return"]
+
+[[tool.mypy.overrides]]
+module = "bot.actions"
+disable_error_code = ["arg-type", "assignment", "index"]

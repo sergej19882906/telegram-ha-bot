@@ -20,7 +20,7 @@ class Config:
     state_file: str = "state.json"    # файл состояния рядом с .env
 
     @classmethod
-    def load(cls) -> "Config":
+    def load(cls) -> Config:
         load_dotenv()
         bot_token = (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
         ha_base_url = (os.getenv("HA_BASE_URL") or "http://homeassistant.local:8123").strip().rstrip("/")

@@ -22,6 +22,10 @@ KIND_NOOP = "X"        # пустая кнопка-заглушка
 KIND_FIND = "F"        # открыть поиск устройств
 KIND_TURNOFF = "O"     # карточка «Всё выключить» (подтверждение)
 KIND_TURNOFF_GO = "OC" # выполнить массовое выключение
+KIND_ENERGY = "E"      # карточка энергии
+KIND_LOGBOOK = "L"     # журнал событий: L|<filter>|<page>
+KIND_THRESH = "TH"     # порог: TH|<hash>|<mode>|<value>|<section>|<page>
+KIND_TIMER = "TM"      # таймер: TM|<hash>|<minutes>|<section>|<page>
 
 _registry: dict[str, str] = {}
 _store: StateStore | None = None
@@ -86,6 +90,28 @@ def turnoff_cb() -> str:
 
 def turnoff_go_cb() -> str:
     return KIND_TURNOFF_GO
+
+
+def energy_cb() -> str:
+    return KIND_ENERGY
+
+
+def logbook_cb(key: str, page: int) -> str:
+    return SEP.join((KIND_LOGBOOK, key, str(page)))
+
+
+def threshold_cb(
+    entity_id: str,
+    mode: str,
+    value: str,
+    section: str,
+    page: int,
+) -> str:
+    return SEP.join((KIND_THRESH, eid_token(entity_id), mode, value, section, str(page)))
+
+
+def timer_cb(entity_id: str, minutes: int, section: str, page: int) -> str:
+    return SEP.join((KIND_TIMER, eid_token(entity_id), str(minutes), section, str(page)))
 
 
 def section_cb(section: str, page: int) -> str:

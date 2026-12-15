@@ -7,6 +7,7 @@ import time
 from collections import Counter
 
 from . import __version__
+from .alerts import threshold_text
 from .config import Config
 from .ha import HomeAssistantClient
 from .icons import DOMAIN_ICON, icon
@@ -196,7 +197,12 @@ def section_text(section: str, states: list[dict], page: int = 1) -> str:
 # ─────────────────────────── Карточка устройства ───────────────────────────
 
 
-def entity_text(state: dict, history: list[float] | None = None) -> str:
+def entity_text(
+    state: dict,
+    history: list[float] | None = None,
+    alert_spec: dict | None = None,
+    timers_note: str = "",
+) -> str:
     eid = state.get("entity_id", "")
     domain = eid.split(".", 1)[0]
     attrs = state.get("attributes") or {}
@@ -267,6 +273,8 @@ def entity_text(state: dict, history: list[float] | None = None) -> str:
                 if sp:
                     lines.append(f"📈 24 ч: <code>{sp}</code>")
                     lines.append(f"<i>мин {fmt_num(min(history))} · макс {fmt_num(max(history))}</i>")
+            if alert_spec:
+                lines.append(f"⚠️ <b>Порог:</b> {esc(threshold_text(alert_spec))}")
 
     elif domain == "binary_sensor":
         pair = BINARY_LABELS.get(attrs.get("device_class"), BINARY_DEFAULT)
@@ -376,6 +384,8 @@ def entity_text(state: dict, history: list[float] | None = None) -> str:
 
     if st in ("unavailable", "unknown") and domain not in ("sensor", "binary_sensor"):
         lines += ["", "⚠️ <i>Устройство недоступно — проверьте связь в Home Assistant</i>"]
+    if timers_note:
+        lines += ["", f"⏱ <i>{esc(timers_note)}</i>"]
 
     return "\n".join(lines)
 
@@ -438,6 +448,6 @@ def search_text(query: str, matches: list[dict]) -> str:
     if not matches:
         lines.append("Ничего не найдено 🤷")
     else:
-        tail = f" (показаны первые 10)" if len(matches) > 10 else ""
+        tail = " (показаны первые 10)" if len(matches) > 10 else ""
         lines.append(f"<i>Найдено: {len(matches)}{tail}</i>")
     return "\n".join(lines)

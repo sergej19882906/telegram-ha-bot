@@ -8,6 +8,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from . import callbacks as cbx
+from .alerts import presets_for
 from .icons import icon
 from .sections import PAGE_SIZE, SECTION_ORDER, SECTION_TITLES
 from .widgets import dot, fmt_num, short
@@ -34,10 +35,12 @@ def main_menu() -> InlineKeyboardMarkup:
         ic, title = SECTION_TITLES[key]
         b.button(text=f"{ic} {title}", callback_data=cbx.section_cb(key, 1))
     b.button(text="🔍 Поиск", callback_data=cbx.find_cb())
+    b.button(text="⚡ Энергия", callback_data=cbx.energy_cb())
+    b.button(text="📜 Журнал", callback_data=cbx.logbook_cb("all", 1))
     b.button(text="🔌 Всё выключить", callback_data=cbx.turnoff_cb())
     b.button(text="⚙️ Статус системы", callback_data=cbx.tech_cb())
     b.button(text="🔄 Обновить", callback_data=cbx.menu_cb())
-    b.adjust(2, 2, 2, 2, 2, 1, 2, 2)
+    b.adjust(2, 2, 2, 2, 2, 1, 2, 2, 2)
     return b.as_markup()
 
 
@@ -80,6 +83,8 @@ def entity_kb(
     *,
     confirm: bool = False,
     watched: bool = False,
+    alert_spec: dict | None = None,
+    timers_active: int = 0,
 ) -> InlineKeyboardMarkup:
     """Клавиатура карточки устройства. confirm=True — подтверждение (замки)."""
     eid = state["entity_id"]
@@ -170,6 +175,46 @@ def entity_kb(
     if domain in ("sensor", "binary_sensor") and not dead:
         rows.append([B("🔕 Не следить", "watch") if watched else B("🔔 Следить", "watch")])
 
+    # пороги для числовых датчиков
+    if domain == "sensor" and not dead:
+        presets = presets_for((attrs or {}).get("device_class"))
+        if presets:
+            title, above, below = presets[0]
+            thr_btns: list[InlineKeyboardButton] = []
+            if above is not None:
+                thr_btns.append(InlineKeyboardButton(
+                    text=f"⚠️ >{fmt_num(above)}",
+                    callback_data=cbx.threshold_cb(eid, "above", fmt_num(above), section, page),
+                ))
+            if below is not None:
+                thr_btns.append(InlineKeyboardButton(
+                    text=f"⚠️ <{fmt_num(below)}",
+                    callback_data=cbx.threshold_cb(eid, "below", fmt_num(below), section, page),
+                ))
+            if alert_spec:
+                thr_btns.append(InlineKeyboardButton(
+                    text="⛔ Убрать порог",
+                    callback_data=cbx.threshold_cb(eid, "off", "0", section, page),
+                ))
+            if thr_btns:
+                rows.append(thr_btns)
+
+    # таймеры отключения
+    if domain in ("light", "switch", "input_boolean", "fan") and not dead:
+        from .timers import DEFAULT_MINUTES
+
+        rows.append([
+            InlineKeyboardButton(
+                text=f"⏱ {m} мин",
+                callback_data=cbx.timer_cb(eid, m, section, page),
+            )
+            for m in DEFAULT_MINUTES
+        ])
+        if timers_active:
+            rows.append([InlineKeyboardButton(
+                text="⏱ Таймеры активны", callback_data=cbx.noop_cb(),
+            )])
+
     if section:
         rows.append([
             InlineKeyboardButton(text="🔄 Обновить", callback_data=cbx.view_cb(eid, section, page)),
@@ -192,6 +237,37 @@ def turnoff_kb(any_on: bool) -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
     if any_on:
         b.row(InlineKeyboardButton(text="❗ Да, выключить", callback_data=cbx.turnoff_go_cb()))
+    b.row(InlineKeyboardButton(text="🏠 Меню", callback_data=cbx.menu_cb()))
+    return b.as_markup()
+
+
+def energy_kb() -> InlineKeyboardMarkup:
+    b = InlineKeyboardBuilder()
+    b.row(InlineKeyboardButton(text="🔄 Обновить", callback_data=cbx.energy_cb()))
+    b.row(InlineKeyboardButton(text="🏠 Меню", callback_data=cbx.menu_cb()))
+    return b.as_markup()
+
+
+def logbook_kb(key: str, page: int, pages: int) -> InlineKeyboardMarkup:
+    """Фильтры журнала + пагинация."""
+    b = InlineKeyboardBuilder()
+    chips: list[InlineKeyboardButton] = []
+    from .logbook import FILTERS
+
+    for fkey, (title, _domains, _classes) in FILTERS.items():
+        mark = "• " if fkey == key else ""
+        chips.append(InlineKeyboardButton(
+            text=f"{mark}{title}", callback_data=cbx.logbook_cb(fkey, 1),
+        ))
+    for i in range(0, len(chips), 3):
+        b.row(*chips[i:i + 3])
+    if pages > 1:
+        b.row(
+            InlineKeyboardButton(text="◀️", callback_data=cbx.logbook_cb(key, page - 1) if page > 1 else cbx.noop_cb()),
+            InlineKeyboardButton(text=f"· {page}/{pages} ·", callback_data=cbx.noop_cb()),
+            InlineKeyboardButton(text="▶️", callback_data=cbx.logbook_cb(key, page + 1) if page < pages else cbx.noop_cb()),
+        )
+    b.row(InlineKeyboardButton(text="🔄 Обновить", callback_data=cbx.logbook_cb(key, page)))
     b.row(InlineKeyboardButton(text="🏠 Меню", callback_data=cbx.menu_cb()))
     return b.as_markup()
 

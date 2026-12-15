@@ -20,7 +20,7 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-EMPTY: dict[str, Any] = {"callbacks": {}, "watches": {}}
+EMPTY: dict[str, Any] = {"callbacks": {}, "watches": {}, "alerts": {}, "timers": {}}
 
 
 class StateStore:
@@ -31,6 +31,8 @@ class StateStore:
         self._data: dict[str, Any] = {
             "callbacks": dict(EMPTY["callbacks"]),
             "watches": dict(EMPTY["watches"]),
+            "alerts": dict(EMPTY["alerts"]),
+            "timers": dict(EMPTY["timers"]),
         }
         self._dirty = False
 
@@ -62,6 +64,10 @@ class StateStore:
             self._data["watches"] = {
                 str(k): v for k, v in wch.items() if isinstance(v, dict)
             }
+        for key in ("alerts", "timers"):
+            section = data.get(key)
+            if isinstance(section, dict):
+                self._data[key] = {str(k): v for k, v in section.items() if isinstance(v, dict)}
         log.info(
             "Состояние загружено: callback-ов %d, подписок %d",
             len(self._data["callbacks"]), len(self._data["watches"]),
@@ -89,10 +95,10 @@ class StateStore:
                     json.dump(self._data, fh, ensure_ascii=False, indent=2)
                     fh.flush()
                     os.fsync(fh.fileno())
-                os.replace(tmp_name, self.path)
+                Path(tmp_name).replace(self.path)
             except Exception:
                 try:
-                    os.unlink(tmp_name)
+                    Path(tmp_name).unlink(missing_ok=True)
                 except OSError:
                     pass
                 raise
@@ -125,4 +131,32 @@ class StateStore:
     def remove_watch(self, entity_id: str) -> None:
         if entity_id in self._data["watches"]:
             del self._data["watches"][entity_id]
+            self._dirty = True
+
+    # ─────────────────────────── пороги и алерты ───────────────────────────
+
+    def get_alerts(self) -> dict[str, dict[str, Any]]:
+        return self._data["alerts"]
+
+    def set_alert(self, entity_id: str, spec: dict[str, Any]) -> None:
+        self._data["alerts"][entity_id] = spec
+        self._dirty = True
+
+    def remove_alert(self, entity_id: str) -> None:
+        if entity_id in self._data["alerts"]:
+            del self._data["alerts"][entity_id]
+            self._dirty = True
+
+    # ─────────────────────────── таймеры ───────────────────────────
+
+    def get_timers(self) -> dict[str, dict[str, Any]]:
+        return self._data["timers"]
+
+    def set_timer(self, timer_id: str, spec: dict[str, Any]) -> None:
+        self._data["timers"][timer_id] = spec
+        self._dirty = True
+
+    def remove_timer(self, timer_id: str) -> None:
+        if timer_id in self._data["timers"]:
+            del self._data["timers"][timer_id]
             self._dirty = True

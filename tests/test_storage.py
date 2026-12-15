@@ -38,7 +38,9 @@ try:
     fresh.load()
     fresh.ensure_file()
     check((tmpdir / "fresh.json").exists(), "ensure_file создаёт файл")
-    check(json.loads((tmpdir / "fresh.json").read_text(encoding="utf-8")) == {"callbacks": {}, "watches": {}}, "пустое состояние")
+    fresh_data = json.loads((tmpdir / "fresh.json").read_text(encoding="utf-8"))
+    check(all(v == {} for v in fresh_data.values()) and {"callbacks", "watches"} <= set(fresh_data),
+          f"пустое состояние: {fresh_data}")
 
     # ── запись и чтение ──
     store = StateStore(tmpdir / "state.json")

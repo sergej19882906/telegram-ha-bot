@@ -8,10 +8,11 @@ import logging
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
+from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BotCommand
 
 from . import callbacks as cbx
-from . import watcher
+from . import timers, watcher
 from .config import Config
 from .ha import HomeAssistantClient, HomeAssistantError
 from .handlers import router
@@ -22,7 +23,7 @@ log = logging.getLogger("bot")
 
 
 async def build_dispatcher() -> Dispatcher:
-    dp = Dispatcher()
+    dp = Dispatcher(storage=MemoryStorage())
     dp.include_router(router)
     return dp
 
@@ -47,6 +48,7 @@ async def main() -> None:
     store.ensure_file()
     cbx.init_store(store)
     watcher.init_store(store)
+    timers.init_store(store)
 
     try:
         await ha.ping()
@@ -54,7 +56,13 @@ async def main() -> None:
     except HomeAssistantError as e:
         log.warning("Home Assistant пока не отвечает (%s) — продолжаю, соединение будет повторяться", e)
 
-    bot = Bot(cfg.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    bot = Bot(
+        cfg.bot_token,
+        default=DefaultBotProperties(
+            parse_mode=ParseMode.HTML,
+            link_preview_is_disabled=True,
+        ),
+    )
     await bot.set_my_commands([
         BotCommand(command="start", description="🏠 Главное меню"),
         BotCommand(command="search", description="🔍 Поиск устройств"),
@@ -65,7 +73,7 @@ async def main() -> None:
     watch_task = asyncio.create_task(run_watcher(bot, ha, cfg.watch_interval))
     log.info("Бот запущен, ожидание сообщений…")
     try:
-        await dp.start_polling(bot, cfg=cfg, ha=ha)
+        await dp.start_polling(bot, cfg=cfg, ha=ha, store=store)
     finally:
         watch_task.cancel()
         store.flush()
