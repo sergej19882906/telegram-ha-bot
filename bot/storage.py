@@ -67,6 +67,13 @@ class StateStore:
             len(self._data["callbacks"]), len(self._data["watches"]),
         )
 
+    def ensure_file(self) -> None:
+        """Создать пустой файл состояния, если его ещё нет (для наглядности)."""
+        if self.path.exists():
+            return
+        self._dirty = True
+        self.flush()
+
     def flush(self) -> None:
         """Записать изменения на диск, если они есть."""
         if not self._dirty:

@@ -33,6 +33,13 @@ def check(cond, msg):
 
 tmpdir = Path(tempfile.mkdtemp(prefix="ha-bot-state-"))
 try:
+    # ── файл создаётся при старте, даже если пуст ──
+    fresh = StateStore(tmpdir / "fresh.json")
+    fresh.load()
+    fresh.ensure_file()
+    check((tmpdir / "fresh.json").exists(), "ensure_file создаёт файл")
+    check(json.loads((tmpdir / "fresh.json").read_text(encoding="utf-8")) == {"callbacks": {}, "watches": {}}, "пустое состояние")
+
     # ── запись и чтение ──
     store = StateStore(tmpdir / "state.json")
     store.load()  # файла нет — не fatal

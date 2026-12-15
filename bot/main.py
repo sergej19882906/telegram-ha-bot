@@ -44,6 +44,7 @@ async def main() -> None:
 
     store = StateStore(cfg.state_file)
     store.load()
+    store.ensure_file()
     cbx.init_store(store)
     watcher.init_store(store)
 
