@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import time
+from typing import Any
 
 from aiogram import Bot, F, Router
 from aiogram.dispatcher.middlewares.base import BaseMiddleware
@@ -25,13 +26,17 @@ from . import (
     alerts,
     calendar,
     cards,
+    commands,
     energy,
+    i18n,
     keyboards,
     logbook,
     macros,
     nlp,
     presence,
+    rooms,
     schedules,
+    text,
     timers,
     watcher,
 )
@@ -60,18 +65,25 @@ class AuthMiddleware(BaseMiddleware):
     async def __call__(self, handler, event, data):  # noqa: ANN001
         cfg: Config | None = data.get("cfg")
         user = getattr(event, "from_user", None)
+        store = data.get("store")
         if cfg is None:
             return await handler(event, data)
         if not cfg.allowed_user_ids and not cfg.view_only_user_ids:
             data["role"] = "admin"
+            data["lang"] = _user_lang(store, user, cfg)
             return await handler(event, data)
         if user is None:
             return None
+        chat = getattr(event, "chat", None)
+        if store is not None and chat is not None:
+            store.add_chat(chat.id)
         if user.id in cfg.allowed_user_ids:
             data["role"] = "admin"
+            data["lang"] = _user_lang(store, user, cfg)
             return await handler(event, data)
         if user.id in cfg.view_only_user_ids:
             data["role"] = "viewer"
+            data["lang"] = _user_lang(store, user, cfg)
             return await handler(event, data)
         if isinstance(event, CallbackQuery):
             await event.answer("🚫 Нет доступа", show_alert=True)
@@ -88,6 +100,17 @@ class AuthMiddleware(BaseMiddleware):
 
 router.message.outer_middleware(AuthMiddleware())
 router.callback_query.outer_middleware(AuthMiddleware())
+commands_router = Router(name="commands")
+commands_router.message.outer_middleware(AuthMiddleware())
+
+
+def _user_lang(store: Any, user: Any, cfg: Config) -> str:
+    """Язык пользователя: сохранённый или по умолчанию."""
+    if store is not None and user is not None:
+        saved = store.get_lang(user.id)
+        if saved:
+            return i18n.normalize(saved)
+    return i18n.normalize(cfg.default_lang)
 
 
 # ─────────────────────────── Помощники ───────────────────────────
@@ -119,37 +142,46 @@ def _chat_id(cbq: CallbackQuery) -> int:
 async def _show(
     target_cb: CallbackQuery | None,
     target_msg: Message | None,
-    text: str,
+    body: str,
     kb: InlineKeyboardMarkup,
 ) -> None:
-    """Показать экран: правкой существующего сообщения либо новым сообщением."""
+    """Показать экран: правкой существующего сообщения либо новым сообщением.
+
+    Длинные тексты разбиваются на части под лимит Telegram.
+    """
+    parts = text.split_html(body)
+    first, rest = (parts[0], parts[1:]) if parts else (body, [])
     if target_cb is not None:
         msg = target_cb.message
         if isinstance(msg, Message):
             try:
-                await msg.edit_text(text, reply_markup=kb)
+                await msg.edit_text(first, reply_markup=kb)
+                for chunk in rest:
+                    await target_cb.bot.send_message(msg.chat.id, chunk)
                 return
             except TelegramBadRequest as e:
                 if "message is not modified" in str(e).lower():
                     return
                 log.warning("Не удалось отредактировать сообщение: %s", e)
         chat_id = msg.chat.id if msg is not None else target_cb.from_user.id
-        await target_cb.bot.send_message(
-            chat_id, text, reply_markup=kb
-        )
+        await target_cb.bot.send_message(chat_id, first, reply_markup=kb)
+        for chunk in rest:
+            await target_cb.bot.send_message(chat_id, chunk)
         return
     if target_msg is not None:
-        await target_msg.answer(text, reply_markup=kb)
+        await target_msg.answer(first, reply_markup=kb)
+        for chunk in rest:
+            await target_msg.bot.send_message(target_msg.chat.id, chunk)
 
 
-async def _home_or_error(message: Message, ha: HomeAssistantClient) -> None:
+async def _home_or_error(message: Message, ha: HomeAssistantClient, lang: str = "ru") -> None:
     try:
-        text = await cards.main_menu_text(ha)
+        body = await cards.main_menu_text(ha, lang)
         kb = keyboards.main_menu()
     except HomeAssistantError as e:
-        text = f"⚠️ <b>Home Assistant недоступен</b>\n\n{esc(str(e))}"
+        body = i18n.t("error.ha", lang, error=esc(str(e)))
         kb = keyboards.error_kb(cbx.menu_cb())
-    await message.answer(text, reply_markup=kb)
+    await _show(None, message, body, kb)
 
 
 async def _prompt_search_chat(bot: Bot, chat_id: int) -> None:  # noqa: ANN001
@@ -213,15 +245,15 @@ async def cmd_search(message: Message, state: FSMContext) -> None:
 
 
 @router.message(Command("status"), PRIVATE_CHAT)
-async def cmd_status(message: Message, cfg: Config, ha: HomeAssistantClient) -> None:
+async def cmd_status(message: Message, cfg: Config, ha: HomeAssistantClient, lang: str = "ru") -> None:
     uid = message.from_user.id if message.from_user else None
     try:
-        text = await cards.tech_text(ha, cfg, time.monotonic() - START_TIME, user_id=uid)
+        body = await cards.tech_text(ha, cfg, time.monotonic() - START_TIME, user_id=uid, lang=lang)
         kb = keyboards.tech_kb()
     except HomeAssistantError as e:
-        text = f"⚠️ <b>Home Assistant недоступен</b>\n\n{esc(str(e))}"
+        body = i18n.t("error.ha", lang, error=esc(str(e)))
         kb = keyboards.error_kb(cbx.tech_cb())
-    await message.answer(text, reply_markup=kb)
+    await _show(None, message, body, kb)
 
 
 @router.message(StateFilter(SearchStates.waiting_query), PRIVATE_CHAT)
@@ -347,6 +379,7 @@ async def on_callback(
     store: StateStore,
     state: FSMContext,
     role: str = "admin",
+    lang: str = "ru",
 ) -> None:
     data = cbq.data or ""
     if data == cbx.KIND_NOOP:
@@ -355,13 +388,13 @@ async def on_callback(
     try:
         parts = data.split("|")
         if data == cbx.KIND_MENU:
-            await _show(cbq, None, await cards.main_menu_text(ha), keyboards.main_menu())
+            await _show(cbq, None, await cards.main_menu_text(ha, lang), keyboards.main_menu())
             await cbq.answer("🏠")
         elif data == cbx.KIND_TECH:
             uid = cbq.from_user.id if cbq.from_user else None
             await _show(
                 cbq, None,
-                await cards.tech_text(ha, cfg, time.monotonic() - START_TIME, user_id=uid),
+                await cards.tech_text(ha, cfg, time.monotonic() - START_TIME, user_id=uid, lang=lang),
                 keyboards.tech_kb(),
             )
             await cbq.answer("⚙️")
@@ -392,7 +425,7 @@ async def on_callback(
         elif parts[0] == cbx.KIND_TIMER and len(parts) == 5:
             await handle_timer(cbq, parts, ha)
         elif parts[0] == cbx.KIND_SECTION and len(parts) == 3:
-            await show_section(cbq, parts[1], int(parts[2]), ha, cfg)
+            await show_section(cbq, parts[1], int(parts[2]), ha, cfg, lang)
             await cbq.answer()
         elif parts[0] == cbx.KIND_CALENDAR and len(parts) == 4:
             await show_calendar(cbq, parts[1], parts[2], ha)
@@ -402,6 +435,11 @@ async def on_callback(
             await cbq.answer()
         elif parts[0] == cbx.KIND_MACRO_RUN and len(parts) == 2:
             await run_macro(cbq, int(parts[1]), cfg, role, ha)
+        elif parts[0] == cbx.KIND_ROOM and len(parts) == 2:
+            await show_room(cbq, parts[1], ha, lang)
+            await cbq.answer()
+        elif parts[0] == cbx.KIND_TIMER_CANCEL and len(parts) == 2:
+            await cancel_timer(cbq, parts[1], lang)
         elif parts[0] in (cbx.KIND_VIEW, cbx.KIND_ACTION, cbx.KIND_CONFIRM):
             await handle_entity(cbq, parts, ha, cfg, store, role)
         else:
@@ -433,6 +471,7 @@ async def show_section(
     page: int,
     ha: HomeAssistantClient,
     cfg: Config,
+    lang: str = "ru",
 ) -> None:
     """Раздел меню: обычный список устройств или особый экран."""
     if section == "macros":
@@ -445,6 +484,11 @@ async def show_section(
         return
     if section == "calendar":
         await show_calendar(cbq, "today", "", ha)
+        return
+    if section == "rooms":
+        areas = await rooms.fetch_areas(ha)
+        items = rooms.rooms_list(areas, await ha.states())
+        await _show(cbq, None, cards.rooms_text(items, lang), keyboards.rooms_kb(items))
         return
     states = await section_states(ha, section)
     await _show(cbq, None, cards.section_text(section, states, page), keyboards.section_kb(section, states, page))
@@ -753,3 +797,283 @@ async def handle_entity(
         return
 
     await cbq.answer()
+
+
+async def show_room(cbq: CallbackQuery, area_id: str, ha: HomeAssistantClient, lang: str = "ru") -> None:
+    """Карточка комнаты с её устройствами."""
+    areas = await rooms.fetch_areas(ha)
+    items = rooms.rooms_list(areas, await ha.states())
+    match = next((r for r in items if r["area_id"] == area_id), None)
+    if match is None:
+        await _show(cbq, None, cards.rooms_text(items, lang), keyboards.rooms_kb(items))
+        return
+    await _show(cbq, None, cards.room_text(match, lang), keyboards.room_devices_kb(match))
+
+
+async def cancel_timer(cbq: CallbackQuery, timer_id: str, lang: str = "ru") -> None:
+    """Отменить активный таймер."""
+    spec = timers.timers.get(timer_id)
+    if spec is None:
+        await cbq.answer("⏱ Таймер не найден")
+        return
+    label_txt = spec.get("label") or spec.get("entity_id", "")
+    timers.cancel(timer_id)
+    await _show(cbq, None, i18n.t("timers.cancelled", lang, name=esc(str(label_txt))),
+                keyboards.timers_kb(timers.timers))
+    await cbq.answer("⏱ Отменено")
+
+
+# ─────────────────────────── Команды с аргументами ───────────────────────────
+
+
+def _require_admin(role: str, message: Message, lang: str) -> bool:
+    """Проверить роль; если нельзя — сообщить и вернуть False."""
+    if role == "admin":
+        return True
+    message.answer(i18n.t("error.viewer", lang))
+    return False
+
+
+@commands_router.message(Command("help"), PRIVATE_CHAT)
+async def cmd_help(message: Message, lang: str = "ru") -> None:
+    keys = [
+        "help.start", "help.search", "help.status", "help.on", "help.off", "help.toggle",
+        "help.set", "help.state", "help.room", "help.scene", "help.timer", "help.timers",
+        "help.alloff", "help.testnotify", "help.lang",
+    ]
+    lines = [i18n.t("help.title", lang)]
+    lines += [f"• {i18n.t(k, lang)}" for k in keys]
+    await message.answer("\n".join(lines))
+
+
+@commands_router.message(Command("lang"), PRIVATE_CHAT)
+async def cmd_lang(message: Message, store: StateStore, cfg: Config, lang: str = "ru") -> None:
+    """Переключить язык интерфейса для пользователя."""
+    new_lang = "en" if lang == "ru" else "ru"
+    uid = message.from_user.id if message.from_user else 0
+    store.set_lang(uid, new_lang)
+    store.flush()
+    await message.answer(i18n.t("help.lang_set", new_lang, lang=i18n.t("lang.name", new_lang)))
+
+
+@commands_router.message(Command("on", "off", "toggle"), PRIVATE_CHAT)
+async def cmd_switch(
+    message: Message,
+    ha: HomeAssistantClient,
+    role: str = "admin",
+    lang: str = "ru",
+) -> None:
+    """Включить/выключить/переключить устройство по имени."""
+    if not _require_admin(role, message, lang):
+        return
+    raw = (message.text or "").split(maxsplit=1)
+    action = raw[0].lstrip("/").lower() if raw else "toggle"
+    query = raw[1].strip() if len(raw) > 1 else ""
+    if not query:
+        await message.answer(i18n.t("help.notfound", lang, query="—"))
+        return
+    states = await ha.states()
+    matches = commands.match_entities(states, query)
+    if not matches:
+        await message.answer(i18n.t("help.notfound", lang, query=query))
+        return
+    if len(matches) > 1:
+        await message.answer(
+            i18n.t("help.ambiguous", lang), reply_markup=keyboards.search_kb(matches)
+        )
+        return
+    state = matches[0]
+    eid = str(state.get("entity_id"))
+    if action == "on":
+        await ha.call_service(eid.split(".", 1)[0], "turn_on", entity_id=eid)
+    elif action == "off":
+        await ha.call_service(eid.split(".", 1)[0], "turn_off", entity_id=eid)
+    else:
+        await ha.call_service("homeassistant", "toggle", entity_id=eid)
+    await message.answer(f"✅ {commands.entity_label(state)} — {action}")
+
+
+@commands_router.message(Command("set"), PRIVATE_CHAT)
+async def cmd_set(
+    message: Message,
+    ha: HomeAssistantClient,
+    role: str = "admin",
+    lang: str = "ru",
+) -> None:
+    """Яркость света (%) или температура климата."""
+    if not _require_admin(role, message, lang):
+        return
+    parts = (message.text or "").split(maxsplit=2)
+    if len(parts) < 3:
+        await message.answer(i18n.t("help.set", lang))
+        return
+    query, raw_value = parts[1], parts[2]
+    value = commands.parse_number(raw_value)
+    if value is None:
+        await message.answer(i18n.t("help.notfound", lang, query=raw_value))
+        return
+    states = await ha.states()
+    matches = commands.match_entities(states, query)
+    if not matches:
+        await message.answer(i18n.t("help.notfound", lang, query=query))
+        return
+    if len(matches) > 1:
+        await message.answer(
+            i18n.t("help.ambiguous", lang), reply_markup=keyboards.search_kb(matches)
+        )
+        return
+    state = matches[0]
+    eid = str(state.get("entity_id"))
+    domain = eid.split(".", 1)[0]
+    if domain == "light":
+        await ha.call_service("light", "turn_on", entity_id=eid, brightness_pct=int(value))
+        await message.answer(f"✨ {commands.entity_label(state)} — {int(value)}%")
+    elif domain == "climate":
+        await ha.call_service("climate", "set_temperature", entity_id=eid, temperature=value)
+        await message.answer(f"🎯 {commands.entity_label(state)} — {commands.format_temp(value)}")
+    else:
+        await message.answer(i18n.t("help.set", lang))
+
+
+@commands_router.message(Command("state"), PRIVATE_CHAT)
+async def cmd_state(message: Message, ha: HomeAssistantClient, lang: str = "ru") -> None:
+    """Состояние одного устройства или всех."""
+    states = await ha.states()
+    raw = (message.text or "").split(maxsplit=1)
+    query = raw[1].strip() if len(raw) > 1 else ""
+    if query:
+        matches = commands.match_entities(states, query)
+        if not matches:
+            await message.answer(i18n.t("help.notfound", lang, query=query))
+            return
+        lines = [i18n.t("state.title", lang)] + commands.summarize(matches, limit=10)
+    else:
+        lines = [i18n.t("state.title", lang)] + commands.summarize(states, limit=20)
+    await message.answer("\n".join(lines))
+
+
+@commands_router.message(Command("room"), PRIVATE_CHAT)
+async def cmd_room(message: Message, ha: HomeAssistantClient, lang: str = "ru") -> None:
+    """Устройства в комнате."""
+    raw = (message.text or "").split(maxsplit=1)
+    query = raw[1].strip() if len(raw) > 1 else ""
+    areas = await rooms.fetch_areas(ha)
+    items = rooms.rooms_list(areas, await ha.states())
+    if not query:
+        lines = [i18n.t("rooms.title", lang)]
+        if not items:
+            lines.append(i18n.t("rooms.empty", lang))
+        for room in items:
+            lines.append(
+                i18n.t("rooms.item", lang, icon=room["icon"], name=room["name"], count=len(room["items"]))
+            )
+        await message.answer("\n".join(lines))
+        return
+    found = rooms.find_room(items, query)
+    if not found:
+        await message.answer(i18n.t("help.notfound", lang, query=query))
+        return
+    lines = [i18n.t("rooms.title", lang)]
+    for room in found:
+        lines.append(f"{room['icon']} <b>{esc(room['name'])}</b>")
+        for item in room["items"]:
+            lines.append(i18n.t("rooms.device", lang, name=esc(item["name"]), state=esc(item["state"])))
+    await message.answer("\n".join(lines))
+
+
+@commands_router.message(Command("scene"), PRIVATE_CHAT)
+async def cmd_scene(
+    message: Message,
+    ha: HomeAssistantClient,
+    role: str = "admin",
+    lang: str = "ru",
+) -> None:
+    """Запустить сцену или скрипт по имени."""
+    if not _require_admin(role, message, lang):
+        return
+    raw = (message.text or "").split(maxsplit=1)
+    query = raw[1].strip() if len(raw) > 1 else ""
+    if not query:
+        await message.answer(i18n.t("help.notfound", lang, query="—"))
+        return
+    states = await ha.states()
+    matches = commands.match_entities(states, query, domains=("scene", "script"))
+    if not matches:
+        await message.answer(i18n.t("help.notfound", lang, query=query))
+        return
+    if len(matches) > 1:
+        await message.answer(
+            i18n.t("help.ambiguous", lang), reply_markup=keyboards.search_kb(matches)
+        )
+        return
+    state = matches[0]
+    eid = str(state.get("entity_id"))
+    await ha.call_service(eid.split(".", 1)[0], "turn_on", entity_id=eid)
+    await message.answer(f"🎬 {commands.entity_label(state)}")
+
+
+@commands_router.message(Command("timer"), PRIVATE_CHAT)
+async def cmd_timer(
+    message: Message,
+    ha: HomeAssistantClient,
+    role: str = "admin",
+    lang: str = "ru",
+) -> None:
+    """Поставить таймер выключения: /timer 30 свет на кухне."""
+    if not _require_admin(role, message, lang):
+        return
+    parts = (message.text or "").split(maxsplit=2)
+    if len(parts) < 3:
+        await message.answer(i18n.t("help.timer", lang))
+        return
+    minutes = commands.parse_number(parts[1])
+    if minutes is None or minutes <= 0:
+        await message.answer(i18n.t("help.notfound", lang, query=parts[1]))
+        return
+    states = await ha.states()
+    matches = commands.match_entities(states, parts[2])
+    if not matches:
+        await message.answer(i18n.t("help.notfound", lang, query=parts[2]))
+        return
+    if len(matches) > 1:
+        await message.answer(
+            i18n.t("help.ambiguous", lang), reply_markup=keyboards.search_kb(matches)
+        )
+        return
+    state = matches[0]
+    eid = str(state.get("entity_id"))
+    timers.schedule(eid, int(minutes), message.chat.id, label=commands.entity_label(state),
+                    domain=eid.split(".", 1)[0])
+    await message.answer(f"⏱ {commands.entity_label(state)} — выключу через {int(minutes)} мин")
+
+
+@commands_router.message(Command("timers"), PRIVATE_CHAT)
+async def cmd_timers(message: Message, lang: str = "ru") -> None:
+    """Список активных таймеров."""
+    items = timers.timers
+    if not items:
+        await message.answer(i18n.t("timers.empty", lang))
+        return
+    lines = [i18n.t("timers.title", lang)]
+    for spec in items.values():
+        label_txt = spec.get("label") or spec.get("entity_id", "")
+        lines.append(
+            i18n.t("timers.item", lang, name=esc(str(label_txt)), left=timers.fmt_remaining(spec))
+        )
+    await message.answer("\n".join(lines), reply_markup=keyboards.timers_kb(items))
+
+
+@commands_router.message(Command("alloff"), PRIVATE_CHAT)
+async def cmd_alloff(message: Message, ha: HomeAssistantClient, lang: str = "ru") -> None:
+    """Подтверждение массового выключения."""
+    lights, fans = await _turnoff_targets(ha)
+    await message.answer(
+        cards.turnoff_text(len(lights), len(fans)),
+        reply_markup=keyboards.turnoff_kb(bool(lights or fans)),
+    )
+
+
+@commands_router.message(Command("testnotify"), PRIVATE_CHAT)
+async def cmd_testnotify(message: Message, lang: str = "ru") -> None:
+    """Проверка доставки уведомлений бот → Telegram."""
+    await message.answer(i18n.t("notify.ok", lang))

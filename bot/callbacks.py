@@ -29,6 +29,8 @@ KIND_TIMER = "TM"      # таймер: TM|<hash>|<minutes>|<section>|<page>
 KIND_MACRO_CONFIRM = "MC"  # подтверждение макроса: MC|<index>
 KIND_MACRO_RUN = "MX"      # выполнить макрос: MX|<index>
 KIND_CALENDAR = "CAL"      # календарь: CAL|<range>|<calendar_id>|<page>
+KIND_TIMER_CANCEL = "TC"   # отмена таймера: TC|<timer_id>
+KIND_ROOM = "RM"        # комната: RM|<area_id>
 
 _registry: dict[str, str] = {}
 _store: StateStore | None = None
@@ -127,6 +129,14 @@ def macro_run_cb(index: int) -> str:
 
 def calendar_cb(range_key: str, calendar_id: str, page: int) -> str:
     return SEP.join((KIND_CALENDAR, range_key, calendar_id, str(page)))
+
+
+def timer_cancel_cb(timer_id: str) -> str:
+    return SEP.join((KIND_TIMER_CANCEL, timer_id))
+
+
+def room_cb(area_id: str) -> str:
+    return SEP.join((KIND_ROOM, area_id))
 
 
 def section_cb(section: str, page: int) -> str:

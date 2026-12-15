@@ -35,12 +35,13 @@ def main_menu() -> InlineKeyboardMarkup:
         ic, title = SECTION_TITLES[key]
         b.button(text=f"{ic} {title}", callback_data=cbx.section_cb(key, 1))
     b.button(text="🔍 Поиск", callback_data=cbx.find_cb())
+    b.button(text="🏠 Комнаты", callback_data=cbx.section_cb("rooms", 1))
     b.button(text="⚡ Энергия", callback_data=cbx.energy_cb())
     b.button(text="📜 Журнал", callback_data=cbx.logbook_cb("all", 1))
     b.button(text="🔌 Всё выключить", callback_data=cbx.turnoff_cb())
     b.button(text="⚙️ Статус системы", callback_data=cbx.tech_cb())
     b.button(text="🔄 Обновить", callback_data=cbx.menu_cb())
-    b.adjust(2, 2, 2, 2, 2, 1, 2, 2, 2)
+    b.adjust(2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2)
     return b.as_markup()
 
 
@@ -240,6 +241,60 @@ def turnoff_kb(any_on: bool) -> InlineKeyboardMarkup:
         b.row(InlineKeyboardButton(text="❗ Да, выключить", callback_data=cbx.turnoff_go_cb()))
     b.row(InlineKeyboardButton(text="🏠 Меню", callback_data=cbx.menu_cb()))
     return b.as_markup()
+
+
+def rooms_kb(rooms: list[dict]) -> InlineKeyboardMarkup:
+    """Список комнат."""
+    b = InlineKeyboardBuilder()
+    for room in rooms:
+        b.button(
+            text=f"{room['icon']} {short(room['name'], 22)}",
+            callback_data=cbx.room_cb(room["area_id"]),
+        )
+    if rooms:
+        b.adjust(2)
+    b.row(InlineKeyboardButton(text="🏠 Меню", callback_data=cbx.menu_cb()))
+    return b.as_markup()
+
+
+def room_devices_kb(room: dict) -> InlineKeyboardMarkup:
+    """Устройства внутри комнаты."""
+    b = InlineKeyboardBuilder()
+    for item in room.get("items", []):
+        pseudo = {
+            "entity_id": item["entity_id"],
+            "state": item.get("state", "unknown"),
+            "attributes": {"friendly_name": item.get("name", item["entity_id"])},
+        }
+        b.button(
+            text=f"{row_label(pseudo)}",
+            callback_data=cbx.view_cb(item["entity_id"], "", 1),
+        )
+    if room.get("items"):
+        b.adjust(1)
+    b.row(InlineKeyboardButton(text="⬅️ Комнаты", callback_data=cbx.section_cb("rooms", 1)))
+    b.row(InlineKeyboardButton(text="🏠 Меню", callback_data=cbx.menu_cb()))
+    return b.as_markup()
+
+
+def timers_kb(items: dict) -> InlineKeyboardMarkup:
+    """Список активных таймеров с кнопками отмены."""
+    b = InlineKeyboardBuilder()
+    for timer_id, spec in items.items():
+        label_txt = short(str(spec.get("label") or spec.get("entity_id", "")), 22)
+        left = short(_fmt_left(spec), 10)
+        b.button(text=f"✖ {label_txt} ({left})", callback_data=cbx.timer_cancel_cb(timer_id))
+    if items:
+        b.adjust(1)
+    b.row(InlineKeyboardButton(text="🔄 Обновить", callback_data=cbx.section_cb("timers", 1)))
+    b.row(InlineKeyboardButton(text="🏠 Меню", callback_data=cbx.menu_cb()))
+    return b.as_markup()
+
+
+def _fmt_left(spec: dict) -> str:
+    from .timers import fmt_remaining
+
+    return fmt_remaining(spec)
 
 
 def macros_kb(macros: list[dict]) -> InlineKeyboardMarkup:

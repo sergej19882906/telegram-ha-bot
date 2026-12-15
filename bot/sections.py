@@ -18,12 +18,13 @@ SECTION_TITLES: dict[str, tuple[str, str]] = {
     "macros": ("⭐", "Макросы"),
     "schedules": ("🕐", "Расписание"),
     "calendar": ("📅", "Календарь"),
+    "rooms": ("🏠", "Комнаты"),
 }
 
 SECTION_ORDER: list[str] = [
     "lights", "climate", "switches", "sensors", "covers",
     "media", "scenes", "security", "devices", "automations", "cameras",
-    "presence", "macros", "schedules", "calendar",
+    "presence", "macros", "schedules", "calendar", "rooms",
 ]
 
 SECTION_DOMAINS: dict[str, tuple[str, ...]] = {

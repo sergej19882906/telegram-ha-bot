@@ -39,8 +39,11 @@ try:
     fresh.ensure_file()
     check((tmpdir / "fresh.json").exists(), "ensure_file создаёт файл")
     fresh_data = json.loads((tmpdir / "fresh.json").read_text(encoding="utf-8"))
-    check(all(v == {} for v in fresh_data.values()) and {"callbacks", "watches"} <= set(fresh_data),
+    dicts = {k: v for k, v in fresh_data.items() if isinstance(v, dict)}
+    lists = {k: v for k, v in fresh_data.items() if isinstance(v, list)}
+    check(all(v == {} for v in dicts.values()) and {"callbacks", "watches"} <= set(dicts),
           f"пустое состояние: {fresh_data}")
+    check(all(v == [] for v in lists.values()), f"пустые списки: {lists}")
 
     # ── запись и чтение ──
     store = StateStore(tmpdir / "state.json")

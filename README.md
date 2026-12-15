@@ -38,6 +38,13 @@ Telegram-бот-пульт для умного дома на [Home Assistant](ht
 - 🗣 **Естественный язык** — можно писать словами: «включи свет в гостиной», «выключи розетку чайник», «температура 22».
 - 📅 **Календарь** — раздел «📅 Календарь»: события из календарей HA за день, неделю или месяц.
 - 🔑 **Роли** — `ALLOWED_USER_IDS` (управление) и `VIEW_ONLY_USER_IDS` (только просмотр): родственники видят дом, но не могут им управлять.
+- 🏠 **Комнаты** — раздел «🏠 Комнаты» из `area_registry` Home Assistant: по комнате, а не по типу устройства.
+- 🗣 **Команды с аргументами** — `/on`, `/off`, `/toggle`, `/set`, `/state`, `/room`, `/scene`, `/timer`, `/timers`, `/alloff`, `/help`, `/lang`.
+- 🌍 **Два языка** — русский и английский, переключение командой `/lang` (выбор сохраняется).
+- 🚨 **Приёмник уведомлений** — HTTP-эндпоинт `/notify`: любая автоматизация HA может прислать сообщение в Telegram (мгновенно, без ожидания опроса).
+- 🩺 **Сторож уведомлений** — периодически проверяет цепочку HA → бот → Telegram и сообщает об обрыве.
+- 🔒 **Безопасность по умолчанию** — с пустым `ALLOWED_USER_IDS` бот не запустится, пока явно не разрешите `ALLOW_ALL_USERS=1`.
+- 🧩 **Длинные сообщения** — безопасная разбивка под лимит Telegram с сохранением HTML-тегов.
 - 💾 **Состояние на диске** — кнопки в старых сообщениях и подписки «Следить» работают после перезапуска бота.
 - ⚙️ **Статус системы**: версия HA, задержка API, число сущностей, аптайм бота, ваш ID.
 
@@ -127,6 +134,29 @@ docker run -d --name ha-telegram-bot --env-file .env \
 Linux-сборка arm64 собрана на Ubuntu 22.04 (glibc 2.35) и подходит для Raspberry Pi OS
 64-bit; на 32-разрядной Raspberry Pi OS используйте Docker или запуск из исходников.
 
+### Установка как служба
+
+Linux (systemd) и Windows (планировщик задач):
+
+```bash
+./scripts/install.sh      # Linux: venv, зависимости, .env, сервис systemd
+./scripts/start.sh        # запуск в фоне с логами в logs/bot.log
+./scripts/status.sh       # статус и свежесть heartbeat
+./scripts/stop.sh
+./scripts/uninstall.sh
+```
+
+```bat
+scripts\install.bat       REM Windows: venv, зависимости, .env, автозапуск
+scripts\start.bat
+scripts\status.bat
+scripts\stop.bat
+scripts\uninstall.bat
+```
+
+Подробные инструкции: [README_LINUX.md](README_LINUX.md), [README_WINDOWS.md](README_WINDOWS.md),
+[README_DOCKER.md](README_DOCKER.md).
+
 ## ⭐ Макросы, 🕐 расписание и 🗣 естественный язык
 
 **Макросы** — файл `macros.json` рядом с `.env` (образец — `macros.json.example`).
@@ -198,11 +228,72 @@ Linux-сборка arm64 собрана на Ubuntu 22.04 (glibc 2.35) и под
 
 Поле `action` — что сделать при нарушении порога (например, отключить насос).
 
+## 🚨 Уведомления из Home Assistant
+
+Бот поднимает HTTP-приёмник (порт `NOTIFY_PORT`, по умолчанию 8099), куда Home Assistant
+может отправлять сообщения — мгновенно, без ожидания опроса.
+
+В Home Assistant (`configuration.yaml`):
+
+```yaml
+rest_command:
+  telegram_notify:
+    url: "http://<ip-сервера-бота>:8099/notify"
+    method: POST
+    headers:
+      Authorization: Bearer <NOTIFY_TOKEN>
+    content_type: application/json
+    payload: '{"text": {{ message | tojson }}}'
+```
+
+Использование в автоматизации:
+
+```yaml
+- alias: Уведомление о протечке
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.leak_sensor
+      to: "on"
+  actions:
+    - service: rest_command.telegram_notify
+      data:
+        message: "🚨 Протечка в ванной!"
+```
+
+Дополнительно в payload: `parse_mode` (`HTML` или `MarkdownV2`) и `chat_ids`
+(отправка конкретным пользователям). Токен проверяется на каждом запросе.
+
+**Сторож уведомлений** — если задать `NOTIFY_WATCHDOG_INTERVAL` (секунды) и
+`NOTIFY_WATCHDOG_COMMAND` (имя rest_command в HA), бот раз в интервал проверяет всю
+цепочку HA → бот → Telegram и при обрыве сообщает об этом, а после восстановления —
+подтверждает.
+
+## 🧩 Команды
+
+| Команда | Действие |
+|---|---|
+| `/start` | главное меню |
+| `/search` | поиск устройств |
+| `/state [имя]` | состояние одного устройства или всех |
+| `/on <имя>` · `/off <имя>` · `/toggle <имя>` | включить / выключить / переключить |
+| `/set <имя> <значение>` | яркость света (%) или температура климата |
+| `/room <комната>` | устройства в комнате |
+| `/scene <имя>` | запустить сцену или скрипт |
+| `/timer <мин> <имя>` | выключить по таймеру |
+| `/timers` | активные таймеры с кнопками отмены |
+| `/alloff` | выключить весь свет и вентиляторы (с подтверждением) |
+| `/status` | состояние Home Assistant и задержка API |
+| `/testnotify` | проверка доставки уведомлений |
+| `/lang` | переключить язык интерфейса (ru/en) |
+| `/help` | список команд |
+
+Имена можно указывать по `entity_id` или по дружественному имени — поиск идёт по подстроке.
+
 ## 🔑 Настройка доступа
 
-- `ALLOWED_USER_IDS=` (пусто) — бот открыт всем. Для первого запуска это удобно.
-- Чтобы закрыть: впишите `0`, напишите боту `/start` — он ответит вашим Telegram ID
-  (ID также виден в ⚙️ Статус системы). Впишите свой ID и перезапустите.
+- `ALLOWED_USER_IDS=` (пусто) — **бот не запустится**: так дом не окажется под управлением
+  любого, кто напишет боту. Впишите свой Telegram ID (его покажет `/start` или ⚙️ Статус)
+  либо явно разрешите всех: `ALLOW_ALL_USERS=1`.
 - Несколько владельцев: `ALLOWED_USER_IDS=111111111,222222222`.
 - **Роль «только просмотр»**: `VIEW_ONLY_USER_IDS=333333333` — этот пользователь видит меню,
   карточки, энергию и журнал, но кнопки управления у него не появляются, а команды
@@ -282,8 +373,11 @@ telegram-ha-bot/
 │   └── widgets.py     # бары, точки, форматирование
 ├── .github/workflows/ # tests.yml (CI) · build.yml (бинарники) · docker.yml (образы GHCR)
 ├── launcher.py        # точка входа для PyInstaller
-├── tests/             # render · storage · actions · features · smoke
+├── healthcheck.py     # проверка живости (Docker HEALTHCHECK, мониторинг)
+├── scripts/           # install/start/stop/status/uninstall (sh и bat) + systemd-юнит
+├── tests/             # render · storage · actions · features · advanced · v15 · smoke
 ├── requirements.txt
+├── requirements.lock      # зафиксированные версии
 ├── requirements-dev.txt   # ruff + mypy
 ├── pyproject.toml     # настройки ruff и mypy
 ├── Dockerfile · docker-compose.yml
@@ -293,4 +387,5 @@ telegram-ha-bot/
 
 ## 📄 Лицензия
 
-MIT — см. [LICENSE](LICENSE).
+MIT — см. [LICENSE](LICENSE). Документация: [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md),
+история изменений — [UPDATE_NOTES.md](UPDATE_NOTES.md).

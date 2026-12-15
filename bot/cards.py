@@ -6,7 +6,7 @@ import math
 import time
 from collections import Counter
 
-from . import __version__
+from . import __version__, i18n
 from .alerts import threshold_text
 from .config import Config
 from .ha import HomeAssistantClient
@@ -103,7 +103,7 @@ def _num(value: object) -> float | None:
 # ─────────────────────────── Главное меню ───────────────────────────
 
 
-async def main_menu_text(ha: HomeAssistantClient) -> str:
+async def main_menu_text(ha: HomeAssistantClient, lang: str = "ru") -> str:
     conf = await ha.config()
     states = await ha.states()
 
@@ -111,33 +111,33 @@ async def main_menu_text(ha: HomeAssistantClient) -> str:
         return [s for s in states if s.get("entity_id", "").startswith(d + ".")]
 
     loc = (conf.get("location") or {}).get("name") or "Умный дом"
-    lines = [f"🏠 <b>{esc(loc)}</b>", f"<i>онлайн · HA {esc(conf.get('version', '?'))}</i>", ""]
+    lines = [
+        i18n.t("menu.title", lang, name=esc(loc)),
+        f"<i>{esc(i18n.t('menu.online', lang, version=conf.get('version', '?')))}</i>",
+        "",
+    ]
 
     lights = dom("light")
     if lights:
         n_on = sum(1 for s in lights if s.get("state") == "on")
-        if n_on:
-            lines.append(f"💡 Свет: <b>{n_on} вкл</b> из {len(lights)}")
-        else:
-            lines.append("💡 Свет: всё выключено")
+        state_txt = f"{n_on} вкл из {len(lights)}" if n_on else "всё выключено"
+        lines.append(i18n.t("menu.lights", lang, state=esc(state_txt)))
 
     climates = dom("climate")
     if climates:
         a = climates[0].get("attributes") or {}
         cur, tgt = a.get("current_temperature"), a.get("temperature")
         if cur is not None or tgt is not None:
-            frag = f"🌡 Дома: <b>{fmt_num(cur, '°') if cur is not None else '—'}</b>"
+            temp = f"{fmt_num(cur, '°') if cur is not None else '—'}"
             if tgt is not None:
-                frag += f" → {fmt_num(tgt, '°')}"
-            lines.append(frag)
+                temp += f" → {fmt_num(tgt, '°')}"
+            lines.append(i18n.t("menu.climate", lang, temp=temp))
 
     locks = dom("lock")
     if locks:
         n_open = sum(1 for s in locks if s.get("state") not in ("locked", "locking"))
-        if n_open == 0:
-            lines.append("🔒 Замки: все заперты")
-        else:
-            lines.append(f"🔓 Замки: <b>{n_open} открыто</b>")
+        state_txt = "все заперты" if n_open == 0 else f"{n_open} открыто"
+        lines.append(i18n.t("menu.locks", lang, state=esc(state_txt)))
 
     power_val, power_unit = None, ""
     for s in dom("sensor"):
@@ -150,7 +150,7 @@ async def main_menu_text(ha: HomeAssistantClient) -> str:
         power_val, power_unit = v, a.get("unit") or "Вт"
         break
     if power_val is not None:
-        lines.append(f"⚡ Нагрузка: <b>{fmt_num(power_val)} {esc(power_unit)}</b>")
+        lines.append(i18n.t("menu.power", lang, value=f"{fmt_num(power_val)} {esc(power_unit)}"))
 
     batts: list[tuple[dict, float]] = []
     for s in dom("sensor"):
@@ -168,9 +168,9 @@ async def main_menu_text(ha: HomeAssistantClient) -> str:
 
     problems = sum(1 for s in states if s.get("state") in ("unavailable", "unknown"))
     if problems:
-        lines.append(f"⚠️ Недоступны: <b>{problems}</b>")
+        lines.append(i18n.t("menu.problems", lang, count=problems))
 
-    lines += ["", "<i>Выберите раздел 👇</i>"]
+    lines += ["", f"<i>{esc(i18n.t('menu.choose', lang))}</i>"]
     return "\n".join(lines)
 
 
@@ -398,8 +398,9 @@ async def tech_text(
     cfg: Config,
     uptime: float,
     user_id: int | None = None,
+    lang: str = "ru",
 ) -> str:
-    lines = ["⚙️ <b>Статус системы</b>", ""]
+    lines = [i18n.t("tech.title", lang), ""]
 
     t0 = time.monotonic()
     await ha.ping()
@@ -410,23 +411,43 @@ async def tech_text(
     loc = (conf.get("location") or {}).get("name") or "—"
 
     lines += [
-        f"🏠 <b>{esc(loc)}</b>",
-        f"🧩 Home Assistant: <code>{esc(conf.get('version', '?'))}</code>",
-        f"🌐 <code>{esc(cfg.ha_base_url)}</code>",
-        f"📶 Задержка API: <b>{latency_ms:.0f} мс</b>",
-        f"📦 Сущностей: <b>{len(states)}</b>",
+        i18n.t("tech.home", lang, name=esc(loc)),
+        i18n.t("tech.version", lang, version=esc(conf.get("version", "?"))),
+        i18n.t("tech.url", lang, url=esc(cfg.ha_base_url)),
+        i18n.t("tech.latency", lang, ms=latency_ms),
+        i18n.t("tech.entities", lang, count=len(states)),
         "",
     ]
     cnt = Counter(s.get("entity_id", "").split(".", 1)[0] for s in states)
     top = "  ".join(f"{DOMAIN_ICON.get(d, '•')} {n}" for d, n in cnt.most_common(10))
     lines.append(f"<i>{esc(top)}</i>")
     if user_id:
-        lines += ["", f"🆔 Ваш Telegram ID: <code>{user_id}</code>"]
-    lines += ["", f"🤖 Бот v{__version__} · аптайм {fmt_uptime(uptime)}"]
+        lines += ["", i18n.t("tech.id", lang, uid=user_id)]
+    lines += ["", f"🤖 Bot v{__version__} · {fmt_uptime(uptime)}"]
     return "\n".join(lines)
 
 
 # ─────────────────────── Массовое выключение и поиск ───────────────────────
+
+
+def rooms_text(rooms: list[dict], lang: str = "ru") -> str:
+    """Текст раздела комнат."""
+    if not rooms:
+        return i18n.t("rooms.empty", lang)
+    lines = [i18n.t("rooms.title", lang), ""]
+    for room in rooms:
+        lines.append(
+            i18n.t("rooms.item", lang, icon=room["icon"], name=esc(room["name"]), count=len(room["items"]))
+        )
+    return "\n".join(lines)
+
+
+def room_text(room: dict, lang: str = "ru") -> str:
+    """Карточка комнаты."""
+    lines = [f"{room['icon']} <b>{esc(room['name'])}</b>", ""]
+    for item in room.get("items", []):
+        lines.append(i18n.t("rooms.device", lang, name=esc(item["name"]), state=esc(item["state"])))
+    return "\n".join(lines)
 
 
 def turnoff_text(n_lights: int, n_fans: int) -> str:

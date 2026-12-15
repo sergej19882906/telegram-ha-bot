@@ -18,6 +18,13 @@ def _parse_ids(raw: str | None) -> frozenset[int]:
     )
 
 
+def _parse_float(raw: str | None, default: float) -> float:
+    try:
+        return float((raw or "").strip())
+    except ValueError:
+        return default
+
+
 @dataclass(slots=True, frozen=True)
 class Config:
     bot_token: str
@@ -25,6 +32,14 @@ class Config:
     ha_token: str
     allowed_user_ids: frozenset[int]
     view_only_user_ids: frozenset[int] = frozenset()
+    allow_all_users: bool = False
+    default_lang: str = "ru"
+    notify_host: str = "0.0.0.0"
+    notify_port: int = 0
+    notify_token: str = ""
+    watchdog_interval: float = 0.0
+    watchdog_command: str = ""
+    log_file: str = ""
     request_timeout: float = 10.0
     state_refresh_delay: float = 0.4  # пауза перед перечитыванием состояния после действия
     watch_interval: float = 30.0      # период опроса слежения, сек
@@ -38,17 +53,25 @@ class Config:
         bot_token = (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
         ha_base_url = (os.getenv("HA_BASE_URL") or "http://homeassistant.local:8123").strip().rstrip("/")
         ha_token = (os.getenv("HA_TOKEN") or "").strip()
-        try:
-            watch_interval = float((os.getenv("WATCH_INTERVAL") or "30").strip())
-        except ValueError:
-            watch_interval = 30.0
+        lang = (os.getenv("DEFAULT_LANG") or "ru").strip().lower()[:2]
+        if lang not in ("ru", "en"):
+            lang = "ru"
         return cls(
             bot_token=bot_token,
             ha_base_url=ha_base_url,
             ha_token=ha_token,
             allowed_user_ids=_parse_ids(os.getenv("ALLOWED_USER_IDS")),
             view_only_user_ids=_parse_ids(os.getenv("VIEW_ONLY_USER_IDS")),
-            watch_interval=max(5.0, watch_interval),
+            allow_all_users=(os.getenv("ALLOW_ALL_USERS") or "").strip() in ("1", "true", "yes", "on"),
+            default_lang=lang,
+            notify_host=(os.getenv("NOTIFY_HOST") or "0.0.0.0").strip(),
+            notify_port=int(_parse_float(os.getenv("NOTIFY_PORT"), 0)),
+            notify_token=(os.getenv("NOTIFY_TOKEN") or "").strip(),
+            watchdog_interval=_parse_float(os.getenv("NOTIFY_WATCHDOG_INTERVAL"), 0.0),
+            watchdog_command=(os.getenv("NOTIFY_WATCHDOG_COMMAND") or "").strip(),
+            log_file=(os.getenv("LOG_FILE") or "").strip(),
+            request_timeout=_parse_float(os.getenv("HA_TIMEOUT"), 10.0),
+            watch_interval=max(5.0, _parse_float(os.getenv("WATCH_INTERVAL"), 30.0)),
             state_file=(os.getenv("STATE_FILE") or "state.json").strip() or "state.json",
             macros_file=(os.getenv("MACROS_FILE") or "macros.json").strip() or "macros.json",
             schedules_file=(os.getenv("SCHEDULES_FILE") or "schedules.json").strip() or "schedules.json",

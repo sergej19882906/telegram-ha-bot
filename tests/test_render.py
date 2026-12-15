@@ -23,7 +23,7 @@ from bot.keyboards import entity_kb, error_kb, main_menu, search_kb, section_kb,
 from bot.sections import PAGE_SIZE, SECTION_DOMAINS, SECTION_ORDER, SECTION_TITLES
 from bot.widgets import bar, dot, esc, fmt_num, fmt_uptime, short, sparkline
 
-SPECIAL_SECTIONS = ("macros", "schedules", "calendar")  # без списка сущностей
+SPECIAL_SECTIONS = ("macros", "schedules", "calendar", "rooms")  # без списка сущностей
 
 _checks = 0
 
@@ -226,6 +226,7 @@ check("💡 Свет" in texts and "⚙️ Статус системы" in texts
 check("🔍 Поиск" in texts and "🔌 Всё выключить" in texts, "menu search/turnoff")
 check("🤖 Автоматизации" in texts and "📷 Камеры" in texts, "menu new sections")
 check("👥 Люди" in texts, "menu presence section")
+check("🏠 Комнаты" in texts, "menu rooms section")
 check("⭐ Макросы" in texts, "menu macros section")
 check("🕐 Расписание" in texts, "menu schedules section")
 check("📅 Календарь" in texts, "menu calendar section")
@@ -308,6 +309,25 @@ kb = calendar_kb("today", [{"entity_id": "calendar.personal", "name": "Личн�
 cbds = [b.callback_data for row in kb.inline_keyboard for b in row if b.callback_data]
 check(any(c.startswith("CAL|today|calendar.personal") for c in cbds), f"callback календаря: {cbds}")
 check(all(len(c.encode()) <= 64 for c in cbds), "callback календаря ≤ 64")
+
+# ── таймеры: список с отменой ──
+from bot.keyboards import room_devices_kb, rooms_kb, timers_kb  # noqa: E402
+
+items = {"abc123": {"entity_id": "light.a", "label": "Люстра", "at": 9999999999, "chats": [1]}}
+kb = timers_kb(items)
+cbds = [b.callback_data for row in kb.inline_keyboard for b in row if b.callback_data]
+check(any(c == "TC|abc123" for c in cbds), f"кнопка отмены таймера: {cbds}")
+check(all(len(c.encode()) <= 64 for c in cbds), "callback отмены таймера ≤ 64")
+
+# ── комнаты ──
+room_items = [{"area_id": "kitchen", "name": "Кухня", "icon": "🍳",
+               "items": [{"entity_id": "light.k", "name": "Свет кухни", "state": "on"}]}]
+kb = rooms_kb(room_items)
+cbds = [b.callback_data for row in kb.inline_keyboard for b in row if b.callback_data]
+check(any(c == "RM|kitchen" for c in cbds), f"кнопка комнаты: {cbds}")
+kb = room_devices_kb(room_items[0])
+cbds = [b.callback_data for row in kb.inline_keyboard for b in row if b.callback_data]
+check(any(c.startswith("V|") for c in cbds), "устройства комнаты ведут в карточку")
 
 # ── прочие клавиатуры ──
 kb = tech_kb()

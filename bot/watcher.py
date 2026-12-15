@@ -21,6 +21,7 @@ from . import alerts as alerts_mod
 from . import callbacks as cbx
 from . import macros as macros_mod
 from . import presence as presence_mod
+from . import retry
 from . import schedules as schedules_mod
 from . import timers as timers_mod
 from .cards import label
@@ -39,6 +40,7 @@ breached: dict[str, bool] = {}     # entity_id -> нарушен ли порог
 critical_state: dict[str, str] = {}  # entity_id -> последнее состояние тревожного датчика
 presence_state: dict[str, str] = {}  # entity_id -> последнее состояние присутствия
 _store: StateStore | None = None
+_last_error: str = ""  # ключ последней ошибки — чтобы не спамить одинаковыми
 
 
 def init_store(store: StateStore | None) -> None:
@@ -129,11 +131,17 @@ def _change_kb(entity_id: str, section: str) -> InlineKeyboardMarkup:
 
 
 async def _notify(bot: Bot, chats: set[int], text: str, kb: InlineKeyboardMarkup | None = None) -> None:
-    for chat in sorted(chats):
+    """Разослать уведомление всем указанным чатам (параллельно)."""
+    if not chats:
+        return
+
+    async def send(chat: int) -> None:
         try:
             await bot.send_message(chat, text, reply_markup=kb)
         except Exception as e:
             log.warning("Не удалось отправить уведомление в чат %s: %s", chat, e)
+
+    await asyncio.gather(*(send(chat) for chat in sorted(chats)), return_exceptions=True)
 
 
 # ─────────────────────────── проверки ───────────────────────────
@@ -282,8 +290,15 @@ async def _check_schedules(bot: Bot, ha: HomeAssistantClient, moment: datetime, 
             )
 
 
-async def run_watcher(bot: Bot, ha: HomeAssistantClient, interval: float, schedules_file: str = "schedules.json") -> None:
+async def run_watcher(
+    bot: Bot,
+    ha: HomeAssistantClient,
+    interval: float,
+    schedules_file: str = "schedules.json",
+    store: StateStore | None = None,
+) -> None:
     """Фоновый цикл: таймеры — каждые 5 с, состояния — раз в interval секунд."""
+    global _last_error
     log.info("Слежение активно (проверка состояний раз в %.0f с)", interval)
     last_check = 0.0
     while True:
@@ -291,6 +306,8 @@ async def run_watcher(bot: Bot, ha: HomeAssistantClient, interval: float, schedu
             await asyncio.sleep(TICK)
             if _store is not None:
                 _store.flush()
+            if store is not None:
+                store.set_heartbeat(time.time())
             await _check_timers(bot, ha)
             now = time.monotonic()
             if now - last_check < interval:
@@ -303,8 +320,15 @@ async def run_watcher(bot: Bot, ha: HomeAssistantClient, interval: float, schedu
             await _check_presence(bot, states)
             await _check_schedules(bot, ha, datetime.now(), schedules_file)
         except HomeAssistantConnectionError as e:
-            log.warning("Слежение: нет связи с Home Assistant (%s)", e)
+            key = retry.dedupe_key(str(e))
+            if key != _last_error:
+                _last_error = key
+                log.warning("Слежение: нет связи с Home Assistant (%s)", e)
         except asyncio.CancelledError:
             raise
-        except Exception:
-            log.exception("Ошибка цикла слежения")
+        except Exception as e:
+            key = retry.dedupe_key(f"{type(e).__name__}: {e}")
+            if key != _last_error:
+                _last_error = key
+                log.exception("Ошибка цикла слежения")
+            await asyncio.sleep(2)

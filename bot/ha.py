@@ -8,6 +8,15 @@ from typing import Any
 
 import aiohttp
 
+from .retry import with_retry
+
+# Идемпотентные сервисы: запрос можно безопасно повторить при временном сбое
+IDEMPOTENT_SERVICES = {
+    "turn_on", "turn_off", "toggle", "lock", "unlock",
+    "set_percentage", "set_temperature", "open_cover", "close_cover",
+    "open", "close", "set_brightness",
+}
+
 
 class HomeAssistantError(Exception):
     """Ошибка API Home Assistant (неверный токен, 404 и т.п.)."""
@@ -97,8 +106,15 @@ class HomeAssistantClient:
         if entity_id:
             payload["entity_id"] = entity_id
         payload.update(data)
-        result = await self._request("POST", f"/api/services/{domain}/{service}", payload=payload)
-        return result if isinstance(result, list) else []
+        path = f"/api/services/{domain}/{service}"
+
+        async def do() -> list[dict[str, Any]]:
+            result = await self._request("POST", path, payload=payload)
+            return result if isinstance(result, list) else []
+
+        if service in IDEMPOTENT_SERVICES:
+            return await with_retry(do, attempts=3, delay=0.6)
+        return await do()
 
     async def camera_snapshot(self, entity_id: str) -> bytes | None:
         """JPEG-снимок камеры через /api/camera_proxy (None, если недоступно)."""

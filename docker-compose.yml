@@ -8,6 +8,11 @@ services:
       # Состояние (реестр кнопок, подписки) — в именованный том, чтобы
       # переживать пересборку контейнера
       STATE_FILE: /data/state.json
+      # Приёмник уведомлений от Home Assistant (порт внутри контейнера)
+      NOTIFY_PORT: 8099
+      NOTIFY_HOST: 0.0.0.0
+    ports:
+      - "8099:8099"
     volumes:
       - bot-state:/data
 

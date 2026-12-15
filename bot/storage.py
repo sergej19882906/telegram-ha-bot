@@ -20,7 +20,9 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-EMPTY: dict[str, Any] = {"callbacks": {}, "watches": {}, "alerts": {}, "timers": {}}
+EMPTY: dict[str, Any] = {
+    "callbacks": {}, "watches": {}, "alerts": {}, "timers": {}, "langs": {}, "chats": [],
+}
 
 
 class StateStore:
@@ -33,6 +35,8 @@ class StateStore:
             "watches": dict(EMPTY["watches"]),
             "alerts": dict(EMPTY["alerts"]),
             "timers": dict(EMPTY["timers"]),
+            "langs": dict(EMPTY["langs"]),
+            "chats": list(EMPTY["chats"]),
         }
         self._dirty = False
 
@@ -64,10 +68,13 @@ class StateStore:
             self._data["watches"] = {
                 str(k): v for k, v in wch.items() if isinstance(v, dict)
             }
-        for key in ("alerts", "timers"):
+        for key in ("alerts", "timers", "langs"):
             section = data.get(key)
             if isinstance(section, dict):
                 self._data[key] = {str(k): v for k, v in section.items() if isinstance(v, dict)}
+        chats = data.get("chats")
+        if isinstance(chats, list):
+            self._data["chats"] = [int(c) for c in chats if str(c).lstrip("-").isdigit()]
         log.info(
             "Состояние загружено: callback-ов %d, подписок %d",
             len(self._data["callbacks"]), len(self._data["watches"]),
@@ -147,6 +154,26 @@ class StateStore:
             del self._data["alerts"][entity_id]
             self._dirty = True
 
+    # ─────────────────────────── известные чаты ───────────────────────────
+
+    def get_chats(self) -> set[int]:
+        return {int(c) for c in self._data.get("chats", [])}
+
+    def add_chat(self, chat_id: int) -> None:
+        chats = self._data.setdefault("chats", [])
+        if chat_id not in chats:
+            chats.append(int(chat_id))
+            self._dirty = True
+
+    # ─────────────────────────── язык пользователя ───────────────────────────
+
+    def get_lang(self, user_id: int) -> str | None:
+        return self._data["langs"].get(str(user_id))
+
+    def set_lang(self, user_id: int, lang: str) -> None:
+        self._data["langs"][str(user_id)] = lang
+        self._dirty = True
+
     # ─────────────────────────── таймеры ───────────────────────────
 
     def get_timers(self) -> dict[str, dict[str, Any]]:
@@ -160,3 +187,16 @@ class StateStore:
         if timer_id in self._data["timers"]:
             del self._data["timers"][timer_id]
             self._dirty = True
+
+    # ─────────────────────────── heartbeat ───────────────────────────
+
+    def set_heartbeat(self, timestamp: float) -> None:
+        self._data["heartbeat"] = timestamp
+        self._dirty = True
+
+    def get_heartbeat(self) -> float:
+        value = self._data.get("heartbeat")
+        try:
+            return float(value)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return 0.0

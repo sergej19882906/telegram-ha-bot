@@ -1,0 +1,18 @@
+[Unit]
+Description=Telegram бот для Home Assistant
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=%USER%
+WorkingDirectory=%WORKDIR%
+EnvironmentFile=%WORKDIR%/.env
+ExecStart=%WORKDIR%/.venv/bin/python -m bot
+Restart=always
+RestartSec=10
+StandardOutput=append:%WORKDIR%/logs/bot.log
+StandardError=append:%WORKDIR%/logs/bot.log
+
+[Install]
+WantedBy=multi-user.target
