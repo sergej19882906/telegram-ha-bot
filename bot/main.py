@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import logging.handlers
-import os
 import time
 from pathlib import Path
 
@@ -62,10 +61,7 @@ async def build_dispatcher() -> Dispatcher:
 def _known_chats(store: StateStore, cfg: Config) -> set[int]:
     """Чаты для уведомлений: известные + явный список ALERT_CHAT_IDS."""
     chats = set(store.get_chats())
-    raw = (os.getenv("ALERT_CHAT_IDS") or "").replace(";", ",")
-    for chunk in raw.replace(" ", "").split(","):
-        if chunk and chunk.lstrip("-").isdigit():
-            chats.add(int(chunk))
+    chats.update(cfg.alert_chat_ids)
     return chats
 
 
@@ -116,7 +112,15 @@ async def main() -> None:
 
     dp = await build_dispatcher()
     watch_task = asyncio.create_task(
-        run_watcher(bot, ha, cfg.watch_interval, cfg.schedules_file, store)
+        run_watcher(
+            bot,
+            ha,
+            cfg.watch_interval,
+            cfg.schedules_file,
+            store,
+            cfg.alerts_file,
+            set(cfg.alert_chat_ids),
+        )
     )
 
     notify_server = None

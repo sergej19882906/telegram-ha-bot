@@ -34,6 +34,8 @@ class Config:
     view_only_user_ids: frozenset[int] = frozenset()
     allow_all_users: bool = False
     default_lang: str = "ru"
+    alerts_file: str = "alerts.json"   # пользовательские пороги и авто-реакции
+    alert_chat_ids: frozenset[int] = frozenset()  # получатели тревожных уведомлений
     notify_host: str = "0.0.0.0"
     notify_port: int = 0
     notify_token: str = ""
@@ -64,6 +66,8 @@ class Config:
             view_only_user_ids=_parse_ids(os.getenv("VIEW_ONLY_USER_IDS")),
             allow_all_users=(os.getenv("ALLOW_ALL_USERS") or "").strip() in ("1", "true", "yes", "on"),
             default_lang=lang,
+            alerts_file=(os.getenv("ALERTS_FILE") or "alerts.json").strip() or "alerts.json",
+            alert_chat_ids=_parse_ids(os.getenv("ALERT_CHAT_IDS")),
             notify_host=(os.getenv("NOTIFY_HOST") or "0.0.0.0").strip(),
             notify_port=int(_parse_float(os.getenv("NOTIFY_PORT"), 0)),
             notify_token=(os.getenv("NOTIFY_TOKEN") or "").strip(),

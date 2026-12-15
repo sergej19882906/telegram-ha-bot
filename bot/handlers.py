@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import time
 from typing import Any
 
@@ -204,17 +203,13 @@ async def _turnoff_targets(ha: HomeAssistantClient) -> tuple[list[str], list[str
     return lights, fans
 
 
-def _alert_spec(store: StateStore | None, entity_id: str) -> dict | None:
+def _alert_spec(store: StateStore | None, entity_id: str, alerts_file: str = "alerts.json") -> dict | None:
     """Активный порог для сущности (из state.json или alerts.json)."""
     if store is not None:
         spec = store.get_alerts().get(entity_id)
         if spec:
             return spec
-    return alerts.load_file(_alerts_file()).get(entity_id)
-
-
-def _alerts_file() -> str:
-    return os.getenv("ALERTS_FILE") or "alerts.json"
+    return alerts.load_file(alerts_file).get(entity_id)
 
 
 def _timers_note(entity_id: str) -> str:
@@ -554,6 +549,7 @@ async def render_entity(
     ha: HomeAssistantClient,
     store: StateStore | None = None,
     role: str = "admin",
+    cfg: Config | None = None,
 ) -> None:
     eid = cbx.resolve(token)
     if eid is None:
@@ -578,12 +574,13 @@ async def render_entity(
             log.warning("История для %s недоступна: %s", eid, e)
     readonly = role != "admin"
     domain = eid.split(".", 1)[0]
+    alerts_file = cfg.alerts_file if cfg is not None else "alerts.json"
     if domain in ("person", "device_tracker"):
         person = presence.from_state(state)
         text = presence.person_text(person, await ha.states())
     else:
         text = cards.entity_text(
-            state, history=history, alert_spec=_alert_spec(store, eid),
+            state, history=history, alert_spec=_alert_spec(store, eid, alerts_file),
             timers_note=_timers_note(eid),
         )
     await _show(
@@ -592,7 +589,7 @@ async def render_entity(
         keyboards.entity_kb(
             state, section, page,
             watched=watcher.is_watched(eid, _chat_id(cbq)),
-            alert_spec=_alert_spec(store, eid),
+            alert_spec=_alert_spec(store, eid, alerts_file),
             timers_active=len(timers.for_entity(eid)),
             readonly=readonly,
         ),
@@ -723,7 +720,7 @@ async def handle_entity(
     kind = parts[0]
     if kind == cbx.KIND_VIEW and len(parts) == 4:
         _, token, section, page_raw = parts
-        await render_entity(cbq, token, section, int(page_raw), ha, store, role)
+        await render_entity(cbq, token, section, int(page_raw), ha, store, role, cfg)
         await cbq.answer()
         return
 

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import time
 from datetime import datetime
 from typing import Any
@@ -99,15 +98,12 @@ def is_watched(entity_id: str, chat_id: int) -> bool:
     return bool(entry) and chat_id in entry["chats"]
 
 
-def notify_chats() -> set[int]:
+def notify_chats(alert_chat_ids: set[int] | None = None) -> set[int]:
     """Кому слать тревожные уведомления: подписчики + ALERT_CHAT_IDS."""
     chats: set[int] = set()
     for entry in watches.values():
         chats.update(entry["chats"])
-    raw = (os.getenv("ALERT_CHAT_IDS") or "").replace(";", ",")
-    for chunk in raw.replace(" ", "").split(","):
-        if chunk and chunk.lstrip("-").isdigit():
-            chats.add(int(chunk))
+    chats.update(alert_chat_ids or set())
     return chats
 
 
@@ -167,9 +163,14 @@ async def _check_changes(bot: Bot, states: dict[str, dict]) -> None:
         await _notify(bot, set(watches[eid]["chats"]), text, _change_kb(eid, watches[eid]["section"]))
 
 
-async def _check_thresholds(bot: Bot, ha: HomeAssistantClient, states: dict[str, dict]) -> None:
+async def _check_thresholds(
+    bot: Bot,
+    ha: HomeAssistantClient,
+    states: dict[str, dict],
+    alerts_file: str,
+) -> None:
     """Пороговые алерты для отслеживаемых датчиков."""
-    file_specs = alerts_mod.load_file(os.getenv("ALERTS_FILE") or "alerts.json")
+    file_specs = alerts_mod.load_file(alerts_file)
     store_specs = _store.get_alerts() if _store is not None else {}
     for eid, spec in list(store_specs.items()) + list(file_specs.items()):
         if eid not in watches:
@@ -218,9 +219,9 @@ async def _run_action(ha: HomeAssistantClient, spec: dict[str, Any]) -> None:
         log.warning("Авто-действие %s.%s не выполнено: %s", domain, service, e)
 
 
-async def _check_critical(bot: Bot, states: dict[str, dict]) -> None:
+async def _check_critical(bot: Bot, states: dict[str, dict], alert_chat_ids: set[int]) -> None:
     """Тревожные бинарные датчики: протечка, дым, газ — всегда без подписки."""
-    chats = notify_chats()
+    chats = notify_chats(alert_chat_ids)
     if not chats:
         return
     for eid, st in states.items():
@@ -254,9 +255,9 @@ async def _check_timers(bot: Bot, ha: HomeAssistantClient) -> None:
             timers_mod.cancel(timer_id)
 
 
-async def _check_presence(bot: Bot, states: dict[str, dict]) -> None:
+async def _check_presence(bot: Bot, states: dict[str, dict], alert_chat_ids: set[int]) -> None:
     """Уведомления о приходе и уходе людей."""
-    chats = notify_chats()
+    chats = notify_chats(alert_chat_ids)
     if not chats:
         return
     for person in presence_mod.collect(list(states.values())):
@@ -296,6 +297,8 @@ async def run_watcher(
     interval: float,
     schedules_file: str = "schedules.json",
     store: StateStore | None = None,
+    alerts_file: str = "alerts.json",
+    alert_chat_ids: set[int] | None = None,
 ) -> None:
     """Фоновый цикл: таймеры — каждые 5 с, состояния — раз в interval секунд."""
     global _last_error
@@ -315,9 +318,9 @@ async def run_watcher(
             last_check = now
             states = {s.get("entity_id"): s for s in await ha.states()}
             await _check_changes(bot, states)
-            await _check_thresholds(bot, ha, states)
-            await _check_critical(bot, states)
-            await _check_presence(bot, states)
+            await _check_thresholds(bot, ha, states, alerts_file)
+            await _check_critical(bot, states, alert_chat_ids or set())
+            await _check_presence(bot, states, alert_chat_ids or set())
             await _check_schedules(bot, ha, datetime.now(), schedules_file)
         except HomeAssistantConnectionError as e:
             key = retry.dedupe_key(str(e))

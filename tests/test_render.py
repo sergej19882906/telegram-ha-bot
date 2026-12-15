@@ -348,4 +348,20 @@ check(c._base == "http://x:8123", "base url rstrip")
 check(bot_main is not None, "main import")
 check(watcher is not None, "watcher import")
 
+# ── README не должен расходиться с кодом ──
+import pathlib  # noqa: E402
+
+readme = pathlib.Path(__file__).resolve().parent.parent / "README.md"
+if readme.exists():
+    readme_text = readme.read_text(encoding="utf-8")
+    import re  # noqa: E402
+
+    m = re.search(r"\*\*(\d+) разделов\*\*", readme_text)
+    check(m is not None, "в README есть счётчик разделов")
+    if m:
+        check(int(m.group(1)) == len(SECTION_ORDER),
+              f"README обещает {m.group(1)} разделов, в коде {len(SECTION_ORDER)}")
+    for name in ("rooms.py", "notify.py", "i18n.py", "text.py", "retry.py", "commands.py"):
+        check(name in readme_text, f"README-дерево содержит {name}")
+
 print(f"OK: {_checks} проверок рендера пройдено")
