@@ -148,6 +148,8 @@ Linux-сборка arm64 собрана на Ubuntu 22.04 (glibc 2.35) и под
 ```
 telegram-ha-bot/
 ├── bot/
+│   ├── __main__.py    # запуск через `python -m bot`
+│   ├── __init__.py    # версия пакета
 │   ├── main.py        # запуск, polling
 │   ├── config.py      # конфигурация из .env
 │   ├── ha.py          # REST-клиент Home Assistant
@@ -159,11 +161,13 @@ telegram-ha-bot/
 │   ├── callbacks.py   # компактные callback_data (≤64 байт)
 │   ├── watcher.py     # фоновое слежение и уведомления
 │   └── widgets.py     # бары, точки, форматирование
+├── .github/workflows/ # tests.yml (CI-тесты) · build.yml (сборка бинарников)
 ├── launcher.py        # точка входа для PyInstaller
 ├── tests/             # test_render.py + smoke_dispatcher.py
 ├── requirements.txt
 ├── Dockerfile · docker-compose.yml
-└── .env.example
+├── .env.example
+└── LICENSE
 ```
 
 ## 📄 Лицензия
