@@ -35,13 +35,13 @@ def main_menu() -> InlineKeyboardMarkup:
         ic, title = SECTION_TITLES[key]
         b.button(text=f"{ic} {title}", callback_data=cbx.section_cb(key, 1))
     b.button(text="🔍 Поиск", callback_data=cbx.find_cb())
-    b.button(text="🏠 Комнаты", callback_data=cbx.section_cb("rooms", 1))
     b.button(text="⚡ Энергия", callback_data=cbx.energy_cb())
     b.button(text="📜 Журнал", callback_data=cbx.logbook_cb("all", 1))
     b.button(text="🔌 Всё выключить", callback_data=cbx.turnoff_cb())
     b.button(text="⚙️ Статус системы", callback_data=cbx.tech_cb())
     b.button(text="🔄 Обновить", callback_data=cbx.menu_cb())
-    b.adjust(2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2)
+    # 16 разделов по 2 в ряд + 6 кнопок-действий по 2 в ряд
+    b.adjust(*([2] * 11))
     return b.as_markup()
 
 

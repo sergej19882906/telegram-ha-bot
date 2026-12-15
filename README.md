@@ -385,20 +385,27 @@ telegram-ha-bot/
 │   ├── schedules.py   # cron-расписание
 │   ├── nlp.py         # разбор команд на естественном языке
 │   ├── calendar.py    # календарь Home Assistant
+│   ├── rooms.py       # комнаты из area_registry (WebSocket API)
+│   ├── notify.py      # HTTP-приёмник /notify и сторож уведомлений
+│   ├── i18n.py        # строки интерфейса ru/en
+│   ├── text.py        # разбивка длинных сообщений под лимит Telegram
+│   ├── retry.py       # повторяемые вызовы с backoff
+│   ├── commands.py    # разбор имён устройств для команд с аргументами
 │   ├── actions.py     # действия над устройствами
-│   ├── watcher.py     # фоновое слежение и уведомления
+│   ├── watcher.py     # фоновый цикл: слежение, пороги, таймеры, присутствие, расписание
 │   └── widgets.py     # бары, точки, форматирование
 ├── .github/workflows/ # tests.yml (CI) · build.yml (бинарники) · docker.yml (образы GHCR)
 ├── launcher.py        # точка входа для PyInstaller
 ├── healthcheck.py     # проверка живости (Docker HEALTHCHECK, мониторинг)
 ├── scripts/           # install/start/stop/status/uninstall (sh и bat) + systemd-юнит
-├── tests/             # render · storage · actions · features · advanced · v15 · smoke
+├── tests/             # render · storage · actions · features · advanced · v15 · rooms · smoke
 ├── requirements.txt
 ├── requirements.lock      # зафиксированные версии
 ├── requirements-dev.txt   # ruff + mypy
 ├── pyproject.toml     # настройки ruff и mypy
 ├── Dockerfile · docker-compose.yml
 ├── .env.example
+├── alerts.json.example · macros.json.example · schedules.json.example
 └── LICENSE
 ```
 

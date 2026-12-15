@@ -230,6 +230,12 @@ check("🏠 Комнаты" in texts, "menu rooms section")
 check("⭐ Макросы" in texts, "menu macros section")
 check("🕐 Расписание" in texts, "menu schedules section")
 check("📅 Календарь" in texts, "menu calendar section")
+check("🏠 Комнаты" in texts, "menu rooms section")
+# дубли кнопок в главном меню недопустимы (было: «🏠 Комнаты» дважды)
+dupes = sorted({t for t in texts if texts.count(t) > 1})
+check(not dupes, f"дубли кнопок в меню: {dupes}")
+check(len(texts) == len(set(texts)), "все кнопки меню уникальны")
+check(len(texts) == len(SECTION_ORDER) + 6, f"кнопок меню: {len(texts)} = разделы + 6 действий")
 for key in SECTION_ORDER:
     if key in SPECIAL_SECTIONS:
         check(key in SECTION_TITLES, f"special section {key} has a title")
