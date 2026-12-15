@@ -486,9 +486,8 @@ async def show_section(
         await show_calendar(cbq, "today", "", ha)
         return
     if section == "rooms":
-        areas = await rooms.fetch_areas(ha)
-        items = rooms.rooms_list(areas, await ha.states())
-        await _show(cbq, None, cards.rooms_text(items, lang), keyboards.rooms_kb(items))
+        items, error = await rooms.load_rooms(ha)
+        await _show(cbq, None, cards.rooms_text(items, lang, error), keyboards.rooms_kb(items))
         return
     states = await section_states(ha, section)
     await _show(cbq, None, cards.section_text(section, states, page), keyboards.section_kb(section, states, page))
@@ -801,11 +800,10 @@ async def handle_entity(
 
 async def show_room(cbq: CallbackQuery, area_id: str, ha: HomeAssistantClient, lang: str = "ru") -> None:
     """Карточка комнаты с её устройствами."""
-    areas = await rooms.fetch_areas(ha)
-    items = rooms.rooms_list(areas, await ha.states())
+    items, error = await rooms.load_rooms(ha)
     match = next((r for r in items if r["area_id"] == area_id), None)
     if match is None:
-        await _show(cbq, None, cards.rooms_text(items, lang), keyboards.rooms_kb(items))
+        await _show(cbq, None, cards.rooms_text(items, lang, error), keyboards.rooms_kb(items))
         return
     await _show(cbq, None, cards.room_text(match, lang), keyboards.room_devices_kb(match))
 
@@ -957,17 +955,9 @@ async def cmd_room(message: Message, ha: HomeAssistantClient, lang: str = "ru") 
     """Устройства в комнате."""
     raw = (message.text or "").split(maxsplit=1)
     query = raw[1].strip() if len(raw) > 1 else ""
-    areas = await rooms.fetch_areas(ha)
-    items = rooms.rooms_list(areas, await ha.states())
+    items, error = await rooms.load_rooms(ha)
     if not query:
-        lines = [i18n.t("rooms.title", lang)]
-        if not items:
-            lines.append(i18n.t("rooms.empty", lang))
-        for room in items:
-            lines.append(
-                i18n.t("rooms.item", lang, icon=room["icon"], name=room["name"], count=len(room["items"]))
-            )
-        await message.answer("\n".join(lines))
+        await message.answer(cards.rooms_text(items, lang, error))
         return
     found = rooms.find_room(items, query)
     if not found:

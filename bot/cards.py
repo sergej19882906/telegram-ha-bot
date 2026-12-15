@@ -430,10 +430,22 @@ async def tech_text(
 # ─────────────────────── Массовое выключение и поиск ───────────────────────
 
 
-def rooms_text(rooms: list[dict], lang: str = "ru") -> str:
+def rooms_text(rooms: list[dict], lang: str = "ru", error: str = "") -> str:
     """Текст раздела комнат."""
     if not rooms:
-        return i18n.t("rooms.empty", lang)
+        if error:
+            return (
+                "🏠 <b>Комнаты</b>\n\n"
+                f"⚠️ {esc(error)}\n\n"
+                "<i>Проверьте, что токен HA создан с правами администратора, "
+                "и что в Home Assistant заведены зоны (Настройки → Зоны).</i>"
+            )
+        return (
+            "🏠 <b>Комнаты</b>\n\n"
+            "<i>В Home Assistant нет зон с устройствами.</i>\n\n"
+            "<i>Создайте зоны: Настройки → Зоны → Добавить зону, "
+            "и назначьте им устройства. Бот берёт комнаты из area_registry.</i>"
+        )
     lines = [i18n.t("rooms.title", lang), ""]
     for room in rooms:
         lines.append(

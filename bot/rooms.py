@@ -38,30 +38,57 @@ def area_icon(name: str) -> str:
     return "🏠"
 
 
-async def fetch_areas(ha: HomeAssistantClient) -> dict[str, dict[str, Any]]:
-    """Карта комнат: area_id → {name, entities}.
+async def _fetch_registries(ha: HomeAssistantClient) -> tuple[list, list, list, str]:
+    """Получить реестры зон, устройств и сущностей.
 
-    Использует публичные REST-эндпоинты HA (area/device/entity registry).
+    Сначала пробуем WebSocket API (работает во всех версиях HA), затем —
+    REST-эндпоинты. Возвращаем также текст ошибки, чтобы пользователь видел
+    причину, а не пустой список.
     """
+    ws_commands = (
+        "config/area_registry/list",
+        "config/device_registry/list",
+        "config/entity_registry/list",
+    )
     try:
-        areas = await ha._request("GET", "/api/config/area_registry/list", ok_404=True)  # noqa: SLF001
-    except Exception as e:
-        log.warning("Список зон недоступен: %s", e)
-        return {}
-    if not isinstance(areas, list):
-        return {}
+        areas = await ha.ws_command(ws_commands[0])
+        devices = await ha.ws_command(ws_commands[1])
+        entities = await ha.ws_command(ws_commands[2])
+        return list(areas or []), list(devices or []), list(entities or []), ""
+    except Exception as ws_error:
+        log.info("WebSocket-реестры недоступны (%s), пробую REST", ws_error)
+        ws_reason = str(ws_error)
 
-    devices: list[dict] = []
-    entities: list[dict] = []
-    try:
-        devices = await ha._request("GET", "/api/config/device_registry/list", ok_404=True) or []  # noqa: SLF001
-    except Exception as e:
-        log.warning("Список устройств недоступен: %s", e)
-    try:
-        entities = await ha._request("GET", "/api/config/entity_registry/list", ok_404=True) or []  # noqa: SLF001
-    except Exception as e:
-        log.warning("Список сущностей недоступен: %s", e)
+    rest_paths = (
+        "/api/config/area_registry/list",
+        "/api/config/device_registry/list",
+        "/api/config/entity_registry/list",
+    )
+    result: list[list] = []
+    for path in rest_paths:
+        try:
+            data = await ha._request("GET", path, ok_404=True)  # noqa: SLF001
+            result.append(list(data) if isinstance(data, list) else [])
+        except Exception as e:
+            log.warning("REST-реестр %s недоступен: %s", path, e)
+            result.append([])
+    if not any(result):
+        return [], [], [], f"не удалось получить реестры HA: {ws_reason}"
+    return result[0], result[1], result[2], ""
 
+
+async def fetch_areas(ha: HomeAssistantClient) -> dict[str, dict[str, Any]]:
+    """Карта комнат: area_id → {name, entities}."""
+    areas, devices, entities, _error = await _fetch_registries(ha)
+    return _build_areas(areas, devices, entities)
+
+
+def _build_areas(
+    areas: list,
+    devices: list,
+    entities: list,
+) -> dict[str, dict[str, Any]]:
+    """Собрать карту «зона → сущности» из реестров."""
     device_area = {
         str(d.get("id")): str(d.get("area_id"))
         for d in devices
@@ -96,6 +123,16 @@ async def fetch_areas(ha: HomeAssistantClient) -> dict[str, dict[str, Any]]:
         if area is not None:
             area["entities"].append(eid)
     return result
+
+
+async def load_rooms(ha: HomeAssistantClient) -> tuple[list[dict[str, Any]], str]:
+    """Список комнат и текст ошибки (пустой, если всё в порядке)."""
+    areas, devices, entities, error = await _fetch_registries(ha)
+    if error:
+        return [], error
+    mapping = _build_areas(areas, devices, entities)
+    states = await ha.states()
+    return rooms_list(mapping, states), ""
 
 
 def rooms_list(areas: dict[str, dict[str, Any]], states: list[dict]) -> list[dict[str, Any]]:

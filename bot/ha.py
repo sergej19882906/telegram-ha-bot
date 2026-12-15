@@ -1,4 +1,4 @@
-"""Асинхронный клиент REST API Home Assistant."""
+"""Асинхронный клиент REST и WebSocket API Home Assistant."""
 
 from __future__ import annotations
 
@@ -127,6 +127,48 @@ class HomeAssistantClient:
                 return await resp.read()
         except (aiohttp.ClientError, asyncio.TimeoutError):
             return None
+
+    async def ws_command(self, command: str, timeout: float = 15.0) -> Any:
+        """Выполнить команду через WebSocket API (config/*_registry/list и др.).
+
+        В свежих версиях Home Assistant REST-эндпоинты реестров недоступны,
+        а WebSocket работает всегда.
+        """
+        session = await self._ensure_session()
+        ws_url = self._base.replace("https://", "wss://").replace("http://", "ws://")
+        ws_url = f"{ws_url}/api/websocket"
+        try:
+            async with session.ws_connect(
+                ws_url, heartbeat=30, timeout=aiohttp.ClientWSTimeout(ws_close=timeout)
+            ) as ws:
+                # 1) сервер требует авторизации
+                msg = await asyncio.wait_for(ws.receive_json(), timeout=timeout)
+                if msg.get("type") != "auth_required":
+                    raise HomeAssistantError(f"Неожиданный ответ WebSocket: {msg.get('type')}")
+                # 2) авторизация токеном
+                await ws.send_json({"type": "auth", "access_token": self._token})
+                msg = await asyncio.wait_for(ws.receive_json(), timeout=timeout)
+                if msg.get("type") == "auth_invalid":
+                    raise HomeAssistantError("WebSocket: токен отклонён")
+                if msg.get("type") != "auth_ok":
+                    raise HomeAssistantError(f"WebSocket: авторизация не удалась ({msg.get('type')})")
+                # 3) команда
+                await ws.send_json({"id": 1, "type": command})
+                while True:
+                    msg = await asyncio.wait_for(ws.receive_json(), timeout=timeout)
+                    if msg.get("type") == "result" and msg.get("id") == 1:
+                        if not msg.get("success"):
+                            raise HomeAssistantError(
+                                f"WebSocket: команда {command} не выполнена — {msg.get('error')}"
+                            )
+                        return msg.get("result")
+                    if msg.get("type") == "event":
+                        continue
+        except asyncio.TimeoutError as e:
+            raise HomeAssistantConnectionError(f"Таймаут WebSocket-команды {command}") from e
+        except aiohttp.ClientError as e:
+            raise HomeAssistantConnectionError(f"WebSocket недоступен: {e}") from e
+        raise HomeAssistantError(f"WebSocket: не дождались результата {command}")
 
     async def history(self, entity_id: str, hours: int = 24) -> list[float]:
         """Числовой ряд состояний сущности за последние часы."""

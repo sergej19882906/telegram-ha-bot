@@ -51,5 +51,8 @@ jobs:
       - name: v1.5 tests
         run: python -X utf8 tests/test_v15.py
 
+      - name: Rooms tests
+        run: python -X utf8 tests/test_rooms.py
+
       - name: Smoke dispatcher build
         run: python -X utf8 tests/smoke_dispatcher.py
