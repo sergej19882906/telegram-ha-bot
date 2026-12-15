@@ -47,6 +47,7 @@ async def main() -> None:
     bot = Bot(cfg.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     await bot.set_my_commands([
         BotCommand(command="start", description="🏠 Главное меню"),
+        BotCommand(command="search", description="🔍 Поиск устройств"),
         BotCommand(command="status", description="⚙️ Статус системы"),
     ])
 

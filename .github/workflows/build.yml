@@ -36,8 +36,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # Собираем всегда из текущей ветки запуска; inputs.tag — только релиз-получатель:
-          # в старых тегах build.yml/launcher.py может ещё не быть.
+          # Сборка из ref запуска (ветка при dispatch, тег при release-event);
+          # inputs.tag указывает только релиз-получатель архива.
           ref: ${{ github.ref }}
 
       - name: Set up Python 3.13
