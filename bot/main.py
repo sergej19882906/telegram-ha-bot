@@ -70,7 +70,9 @@ async def main() -> None:
     ])
 
     dp = await build_dispatcher()
-    watch_task = asyncio.create_task(run_watcher(bot, ha, cfg.watch_interval))
+    watch_task = asyncio.create_task(
+        run_watcher(bot, ha, cfg.watch_interval, cfg.schedules_file)
+    )
     log.info("Бот запущен, ожидание сообщений…")
     try:
         await dp.start_polling(bot, cfg=cfg, ha=ha, store=store)

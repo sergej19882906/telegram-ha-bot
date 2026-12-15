@@ -85,6 +85,7 @@ def entity_kb(
     watched: bool = False,
     alert_spec: dict | None = None,
     timers_active: int = 0,
+    readonly: bool = False,
 ) -> InlineKeyboardMarkup:
     """Клавиатура карточки устройства. confirm=True — подтверждение (замки)."""
     eid = state["entity_id"]
@@ -102,7 +103,7 @@ def entity_kb(
             callback_data=cbx.action_cb(eid, action, arg, section, page, confirm=confirm),
         )
 
-    if not dead:
+    if not dead and not readonly:
         if domain == "light":
             rows.append([B("🔴 Выключить", "toggle") if st == "on" else B("🟢 Включить", "toggle")])
             if st == "on":
@@ -172,11 +173,11 @@ def entity_kb(
                 B("🏠 На базу", "op", "home"),
             ])
 
-    if domain in ("sensor", "binary_sensor") and not dead:
+    if domain in ("sensor", "binary_sensor") and not dead and not readonly:
         rows.append([B("🔕 Не следить", "watch") if watched else B("🔔 Следить", "watch")])
 
     # пороги для числовых датчиков
-    if domain == "sensor" and not dead:
+    if domain == "sensor" and not dead and not readonly:
         presets = presets_for((attrs or {}).get("device_class"))
         if presets:
             title, above, below = presets[0]
@@ -200,7 +201,7 @@ def entity_kb(
                 rows.append(thr_btns)
 
     # таймеры отключения
-    if domain in ("light", "switch", "input_boolean", "fan") and not dead:
+    if domain in ("light", "switch", "input_boolean", "fan") and not dead and not readonly:
         from .timers import DEFAULT_MINUTES
 
         rows.append([
@@ -237,6 +238,63 @@ def turnoff_kb(any_on: bool) -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
     if any_on:
         b.row(InlineKeyboardButton(text="❗ Да, выключить", callback_data=cbx.turnoff_go_cb()))
+    b.row(InlineKeyboardButton(text="🏠 Меню", callback_data=cbx.menu_cb()))
+    return b.as_markup()
+
+
+def macros_kb(macros: list[dict]) -> InlineKeyboardMarkup:
+    """Кнопки макросов."""
+    b = InlineKeyboardBuilder()
+    for i, m in enumerate(macros):
+        b.button(text=f"{m['icon']} {short(m['name'], 24)}", callback_data=cbx.macro_confirm_cb(i))
+    if macros:
+        b.adjust(1)
+    b.row(InlineKeyboardButton(text="🔄 Обновить", callback_data=cbx.section_cb("macros", 1)))
+    b.row(InlineKeyboardButton(text="🏠 Меню", callback_data=cbx.menu_cb()))
+    return b.as_markup()
+
+
+def macro_confirm_kb(index: int, macro: dict) -> InlineKeyboardMarkup:
+    """Подтверждение выполнения макроса."""
+    b = InlineKeyboardBuilder()
+    b.row(
+        InlineKeyboardButton(text="✅ Выполнить", callback_data=cbx.macro_run_cb(index)),
+        InlineKeyboardButton(text="❌ Отмена", callback_data=cbx.section_cb("macros", 1)),
+    )
+    b.row(InlineKeyboardButton(text="🏠 Меню", callback_data=cbx.menu_cb()))
+    return b.as_markup()
+
+
+def schedules_kb() -> InlineKeyboardMarkup:
+    b = InlineKeyboardBuilder()
+    b.row(InlineKeyboardButton(text="🔄 Обновить", callback_data=cbx.section_cb("schedules", 1)))
+    b.row(InlineKeyboardButton(text="🏠 Меню", callback_data=cbx.menu_cb()))
+    return b.as_markup()
+
+
+def calendar_kb(range_key: str, calendars: list[dict], calendar_id: str = "") -> InlineKeyboardMarkup:
+    """Выбор периода и календаря."""
+    from .calendar import RANGES
+
+    b = InlineKeyboardBuilder()
+    b.row(*[
+        InlineKeyboardButton(
+            text=f"{'• ' if k == range_key else ''}{title}",
+            callback_data=cbx.calendar_cb(k, calendar_id, 1),
+        )
+        for k, (title, _d) in RANGES.items()
+    ])
+    if len(calendars) > 1:
+        chips = [
+            InlineKeyboardButton(
+                text=f"{'• ' if str(c.get('entity_id')) == calendar_id else ''}{short(str(c.get('name') or c.get('entity_id')), 20)}",
+                callback_data=cbx.calendar_cb(range_key, str(c.get("entity_id")), 1),
+            )
+            for c in calendars
+        ]
+        for i in range(0, len(chips), 2):
+            b.row(*chips[i:i + 2])
+    b.row(InlineKeyboardButton(text="🔄 Обновить", callback_data=cbx.calendar_cb(range_key, calendar_id, 1)))
     b.row(InlineKeyboardButton(text="🏠 Меню", callback_data=cbx.menu_cb()))
     return b.as_markup()
 

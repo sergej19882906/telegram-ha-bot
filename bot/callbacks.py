@@ -26,6 +26,9 @@ KIND_ENERGY = "E"      # карточка энергии
 KIND_LOGBOOK = "L"     # журнал событий: L|<filter>|<page>
 KIND_THRESH = "TH"     # порог: TH|<hash>|<mode>|<value>|<section>|<page>
 KIND_TIMER = "TM"      # таймер: TM|<hash>|<minutes>|<section>|<page>
+KIND_MACRO_CONFIRM = "MC"  # подтверждение макроса: MC|<index>
+KIND_MACRO_RUN = "MX"      # выполнить макрос: MX|<index>
+KIND_CALENDAR = "CAL"      # календарь: CAL|<range>|<calendar_id>|<page>
 
 _registry: dict[str, str] = {}
 _store: StateStore | None = None
@@ -112,6 +115,18 @@ def threshold_cb(
 
 def timer_cb(entity_id: str, minutes: int, section: str, page: int) -> str:
     return SEP.join((KIND_TIMER, eid_token(entity_id), str(minutes), section, str(page)))
+
+
+def macro_confirm_cb(index: int) -> str:
+    return SEP.join((KIND_MACRO_CONFIRM, str(index)))
+
+
+def macro_run_cb(index: int) -> str:
+    return SEP.join((KIND_MACRO_RUN, str(index)))
+
+
+def calendar_cb(range_key: str, calendar_id: str, page: int) -> str:
+    return SEP.join((KIND_CALENDAR, range_key, calendar_id, str(page)))
 
 
 def section_cb(section: str, page: int) -> str:

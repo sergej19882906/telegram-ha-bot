@@ -10,6 +10,7 @@ import asyncio
 import logging
 import os
 import time
+from datetime import datetime
 from typing import Any
 
 from aiogram import Bot
@@ -18,6 +19,9 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from . import alerts as alerts_mod
 from . import callbacks as cbx
+from . import macros as macros_mod
+from . import presence as presence_mod
+from . import schedules as schedules_mod
 from . import timers as timers_mod
 from .cards import label
 from .ha import HomeAssistantClient, HomeAssistantConnectionError
@@ -33,6 +37,7 @@ watches: dict[str, dict] = {}      # entity_id -> {"section": str, "chats": set[
 last_values: dict[str, str] = {}   # entity_id -> последнее виденное состояние
 breached: dict[str, bool] = {}     # entity_id -> нарушен ли порог
 critical_state: dict[str, str] = {}  # entity_id -> последнее состояние тревожного датчика
+presence_state: dict[str, str] = {}  # entity_id -> последнее состояние присутствия
 _store: StateStore | None = None
 
 
@@ -241,7 +246,43 @@ async def _check_timers(bot: Bot, ha: HomeAssistantClient) -> None:
             timers_mod.cancel(timer_id)
 
 
-async def run_watcher(bot: Bot, ha: HomeAssistantClient, interval: float) -> None:
+async def _check_presence(bot: Bot, states: dict[str, dict]) -> None:
+    """Уведомления о приходе и уходе людей."""
+    chats = notify_chats()
+    if not chats:
+        return
+    for person in presence_mod.collect(list(states.values())):
+        eid = person["entity_id"]
+        value = person["state"]
+        prev = presence_state.get(eid)
+        presence_state[eid] = value
+        if prev is None or prev == value:
+            continue
+        text = presence_mod.change_text(prev, value, person["name"])
+        await _notify(bot, chats, text, _change_kb(eid, "presence"))
+
+
+async def _check_schedules(bot: Bot, ha: HomeAssistantClient, moment: datetime, path: str) -> None:
+    """Выполнить задачи расписания, попавшие в текущую минуту."""
+    items = schedules_mod.load(path)
+    if not items:
+        return
+    for item in items:
+        cron = item.get("cron")
+        if cron is None or not cron.matches(moment):
+            continue
+        states = await ha.states()
+        results = [await macros_mod.run_step(ha, step, states) for step in item["steps"]]
+        ok = sum(1 for _, good in results if good)
+        if item.get("notify", True):
+            detail = ", ".join(text for text, good in results)
+            await _notify(
+                bot, notify_chats(),
+                f"🕐 <b>{esc(item['name'])}</b>\n{esc(detail)}\n<i>Шагов выполнено: {ok}/{len(results)}</i>",
+            )
+
+
+async def run_watcher(bot: Bot, ha: HomeAssistantClient, interval: float, schedules_file: str = "schedules.json") -> None:
     """Фоновый цикл: таймеры — каждые 5 с, состояния — раз в interval секунд."""
     log.info("Слежение активно (проверка состояний раз в %.0f с)", interval)
     last_check = 0.0
@@ -259,6 +300,8 @@ async def run_watcher(bot: Bot, ha: HomeAssistantClient, interval: float) -> Non
             await _check_changes(bot, states)
             await _check_thresholds(bot, ha, states)
             await _check_critical(bot, states)
+            await _check_presence(bot, states)
+            await _check_schedules(bot, ha, datetime.now(), schedules_file)
         except HomeAssistantConnectionError as e:
             log.warning("Слежение: нет связи с Home Assistant (%s)", e)
         except asyncio.CancelledError:

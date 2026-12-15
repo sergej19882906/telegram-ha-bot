@@ -1,0 +1,26 @@
+{
+  "_comment": "Скопируйте в schedules.json и правьте под себя. Формат — стандартный cron (5 полей).",
+  "schedules": [
+    {
+      "name": "Свет в кухне утром",
+      "icon": "🌅",
+      "cron": "0 7 * * 1-5",
+      "steps": [{"domain": "light", "service": "turn_on", "entity_id": "light.kitchen"}],
+      "notify": true
+    },
+    {
+      "name": "Гасим свет в 23:00",
+      "icon": "🌙",
+      "cron": "0 23 * * *",
+      "steps": [{"domain": "light", "service": "turn_off"}],
+      "notify": true
+    },
+    {
+      "name": "Поливка каждые 6 часов",
+      "icon": "🪴",
+      "cron": "0 */6 * * *",
+      "steps": [{"domain": "switch", "service": "turn_on", "entity_id": "switch.irrigation"}],
+      "notify": false
+    }
+  ]
+}

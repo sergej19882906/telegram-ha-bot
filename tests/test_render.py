@@ -23,6 +23,8 @@ from bot.keyboards import entity_kb, error_kb, main_menu, search_kb, section_kb,
 from bot.sections import PAGE_SIZE, SECTION_DOMAINS, SECTION_ORDER, SECTION_TITLES
 from bot.widgets import bar, dot, esc, fmt_num, fmt_uptime, short, sparkline
 
+SPECIAL_SECTIONS = ("macros", "schedules", "calendar")  # без списка сущностей
+
 _checks = 0
 
 
@@ -223,7 +225,14 @@ texts = [b.text for row in kb.inline_keyboard for b in row]
 check("💡 Свет" in texts and "⚙️ Статус системы" in texts and "🔄 Обновить" in texts, f"menu rows: {texts}")
 check("🔍 Поиск" in texts and "🔌 Всё выключить" in texts, "menu search/turnoff")
 check("🤖 Автоматизации" in texts and "📷 Камеры" in texts, "menu new sections")
+check("👥 Люди" in texts, "menu presence section")
+check("⭐ Макросы" in texts, "menu macros section")
+check("🕐 Расписание" in texts, "menu schedules section")
+check("📅 Календарь" in texts, "menu calendar section")
 for key in SECTION_ORDER:
+    if key in SPECIAL_SECTIONS:
+        check(key in SECTION_TITLES, f"special section {key} has a title")
+        continue
     check(key in SECTION_DOMAINS and key in SECTION_TITLES, f"section {key} defined")
 txt = section_text("lights", [light_on] * 7, 2)
 check("2/2" in txt, f"section pages: {txt}")
@@ -272,6 +281,33 @@ cbds = [b.callback_data for row in kb.inline_keyboard for b in row]
 check(any(c.startswith("W|") is False and c.startswith("V|") for c in cbds), "change kb open card")
 check(any("watch" in c for c in cbds), "change kb unwatch")
 check(all(len(c.encode()) <= 64 for c in cbds), "change kb callbacks <= 64")
+
+# ── режим «только просмотр» ──
+kb = entity_kb(light_on, "lights", 1, readonly=True)
+flat = [b.text for row in kb.inline_keyboard for b in row]
+check("🟢 Включить" not in flat and "🔴 Выключить" not in flat, "у наблюдателя нет кнопок управления")
+check("🔄 Обновить" in flat and "🏠 Меню" in flat, "у наблюдателя остаётся навигация")
+cbds = [b.callback_data for row in kb.inline_keyboard for b in row if b.callback_data]
+check(all(c.startswith(("V|", "S|", "M", "T", "X")) for c in cbds),
+      f"у наблюдателя только навигационные callback-ы: {cbds}")
+
+# ── макросы и календарь ──
+from bot.keyboards import calendar_kb, macro_confirm_kb, macros_kb, schedules_kb  # noqa: E402
+
+macro_items = [{"name": "Доброй ночи", "icon": "🌙", "steps": [{"domain": "light", "service": "turn_off"}]}]
+kb = macros_kb(macro_items)
+cbds = [b.callback_data for row in kb.inline_keyboard for b in row if b.callback_data]
+check(any(c.startswith("MC|0") for c in cbds), f"кнопка макроса: {cbds}")
+check(all(len(c.encode()) <= 64 for c in cbds), "callback макроса ≤ 64")
+kb = macro_confirm_kb(0, macro_items[0])
+cbds = [b.callback_data for row in kb.inline_keyboard for b in row if b.callback_data]
+check(any(c.startswith("MX|0") for c in cbds), "подтверждение макроса")
+kb = schedules_kb()
+check(kb.inline_keyboard[0][0].callback_data == "S|schedules|1", "кнопка расписания")
+kb = calendar_kb("today", [{"entity_id": "calendar.personal", "name": "Личный"}], "calendar.personal")
+cbds = [b.callback_data for row in kb.inline_keyboard for b in row if b.callback_data]
+check(any(c.startswith("CAL|today|calendar.personal") for c in cbds), f"callback календаря: {cbds}")
+check(all(len(c.encode()) <= 64 for c in cbds), "callback календаря ≤ 64")
 
 # ── прочие клавиатуры ──
 kb = tech_kb()

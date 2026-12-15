@@ -20,7 +20,21 @@ from aiogram.types import (
     Message,
 )
 
-from . import actions, alerts, cards, energy, keyboards, logbook, timers, watcher
+from . import (
+    actions,
+    alerts,
+    calendar,
+    cards,
+    energy,
+    keyboards,
+    logbook,
+    macros,
+    nlp,
+    presence,
+    schedules,
+    timers,
+    watcher,
+)
 from . import callbacks as cbx
 from .config import Config
 from .ha import HomeAssistantClient, HomeAssistantError
@@ -41,25 +55,35 @@ class SearchStates(StatesGroup):
 
 
 class AuthMiddleware(BaseMiddleware):
-    """Пускает только Telegram ID из ALLOWED_USER_IDS (пусто — доступ всем)."""
+    """Роли: admin (управление) и viewer (только просмотр)."""
 
     async def __call__(self, handler, event, data):  # noqa: ANN001
         cfg: Config | None = data.get("cfg")
         user = getattr(event, "from_user", None)
-        if cfg is None or not cfg.allowed_user_ids:
+        if cfg is None:
             return await handler(event, data)
-        if user is None or user.id not in cfg.allowed_user_ids:
-            if isinstance(event, CallbackQuery):
-                await event.answer("🚫 Нет доступа", show_alert=True)
-            elif isinstance(event, Message):
-                uid = user.id if user else "?"
-                await event.answer(
-                    "🚫 Доступ закрыт.\n\n"
-                    f"Ваш Telegram ID: <code>{uid}</code>\n"
-                    "Добавьте его в ALLOWED_USER_IDS в .env и перезапустите бота."
-                )
+        if not cfg.allowed_user_ids and not cfg.view_only_user_ids:
+            data["role"] = "admin"
+            return await handler(event, data)
+        if user is None:
             return None
-        return await handler(event, data)
+        if user.id in cfg.allowed_user_ids:
+            data["role"] = "admin"
+            return await handler(event, data)
+        if user.id in cfg.view_only_user_ids:
+            data["role"] = "viewer"
+            return await handler(event, data)
+        if isinstance(event, CallbackQuery):
+            await event.answer("🚫 Нет доступа", show_alert=True)
+        elif isinstance(event, Message):
+            uid = user.id
+            await event.answer(
+                "🚫 Доступ закрыт.\n\n"
+                f"Ваш Telegram ID: <code>{uid}</code>\n"
+                "Добавьте его в ALLOWED_USER_IDS (управление) "
+                "или VIEW_ONLY_USER_IDS (только просмотр) в .env и перезапустите бота."
+            )
+        return None
 
 
 router.message.outer_middleware(AuthMiddleware())
@@ -225,9 +249,91 @@ async def search_query(message: Message, state: FSMContext, ha: HomeAssistantCli
 
 
 @router.message(PRIVATE_CHAT)
-async def fallback(message: Message, state: FSMContext, ha: HomeAssistantClient) -> None:
+async def fallback(message: Message, state: FSMContext, ha: HomeAssistantClient, role: str = "admin") -> None:
     await state.clear()
+    text = (message.text or "").strip()
+    if text and not text.startswith("/"):
+        handled = await _handle_natural_language(message, text, ha, role)
+        if handled:
+            return
     await _home_or_error(message, ha)
+
+
+async def _handle_natural_language(
+    message: Message,
+    text: str,
+    ha: HomeAssistantClient,
+    role: str,
+) -> bool:
+    """Попробовать выполнить команду, набранную словами. True — обработано."""
+    parsed = nlp.parse(text)
+    if not parsed:
+        return False
+
+    intent = parsed.get("intent")
+    if intent == "status":
+        await message.answer(
+            await cards.main_menu_text(ha), reply_markup=keyboards.main_menu()
+        )
+        return True
+
+    if role != "admin":
+        await message.answer("🚫 <b>Только просмотр</b>\n\nУправление недоступно для вашей роли.")
+        return True
+
+    states = await ha.states()
+    matches = nlp.resolve(states, parsed)
+    if not matches:
+        await message.answer(
+            f"🤔 Не нашёл устройств под запрос: «{esc(short(text, 60))}»\n\n"
+            "Уточните: «включи свет в гостиной», «выключи розетку чайник», «температура 22»."
+        )
+        return True
+    if len(matches) > 1:
+        await message.answer(
+            f"🤔 Нашлось несколько устройств ({len(matches)}). Выберите:",
+            reply_markup=keyboards.search_kb(matches),
+        )
+        return True
+
+    target = matches[0]
+    eid = str(target.get("entity_id"))
+    name = (target.get("attributes") or {}).get("friendly_name") or eid
+    domain = eid.split(".", 1)[0]
+
+    if intent == "on":
+        await ha.call_service(domain, "turn_on", entity_id=eid)
+        text_out = f"✅ Включено: <b>{esc(name)}</b>"
+    elif intent == "off":
+        await ha.call_service(domain, "turn_off", entity_id=eid)
+        text_out = f"✅ Выключено: <b>{esc(name)}</b>"
+    elif intent == "open":
+        service = "open_cover" if domain == "cover" else "turn_on"
+        await ha.call_service(domain, service, entity_id=eid)
+        text_out = f"✅ Открыто: <b>{esc(name)}</b>"
+    elif intent == "close":
+        service = "close_cover" if domain == "cover" else "turn_off"
+        await ha.call_service(domain, service, entity_id=eid)
+        text_out = f"✅ Закрыто: <b>{esc(name)}</b>"
+    elif intent == "lock":
+        await ha.call_service("lock", "lock", entity_id=eid)
+        text_out = f"🔒 Заперто: <b>{esc(name)}</b>"
+    elif intent == "unlock":
+        await ha.call_service("lock", "unlock", entity_id=eid)
+        text_out = f"🔓 Открыто: <b>{esc(name)}</b>"
+    elif intent == "brightness":
+        value = int(parsed.get("value") or 50)
+        await ha.call_service("light", "turn_on", entity_id=eid, brightness_pct=value)
+        text_out = f"✨ Яркость <b>{value}%</b>: {esc(name)}"
+    elif intent == "temperature":
+        value = float(parsed.get("value") or 22)
+        await ha.call_service("climate", "set_temperature", entity_id=eid, temperature=value)
+        text_out = f"🎯 Цель <b>{value}°</b>: {esc(name)}"
+    else:
+        return False
+
+    await message.answer(text_out)
+    return True
 
 
 # ─────────────────────────── Callback-кнопки ───────────────────────────
@@ -240,6 +346,7 @@ async def on_callback(
     ha: HomeAssistantClient,
     store: StateStore,
     state: FSMContext,
+    role: str = "admin",
 ) -> None:
     data = cbq.data or ""
     if data == cbx.KIND_NOOP:
@@ -267,6 +374,9 @@ async def on_callback(
             await _show(cbq, None, cards.turnoff_text(len(lights), len(fans)), keyboards.turnoff_kb(bool(lights or fans)))
             await cbq.answer()
         elif data == cbx.KIND_TURNOFF_GO:
+            if role != "admin":
+                await cbq.answer("🚫 Только просмотр", show_alert=True)
+                return
             n_lights, n_fans = await actions.turn_off_all(ha)
             await asyncio.sleep(cfg.state_refresh_delay)
             await _show(cbq, None, await cards.main_menu_text(ha), keyboards.main_menu())
@@ -282,10 +392,18 @@ async def on_callback(
         elif parts[0] == cbx.KIND_TIMER and len(parts) == 5:
             await handle_timer(cbq, parts, ha)
         elif parts[0] == cbx.KIND_SECTION and len(parts) == 3:
-            await show_section(cbq, parts[1], int(parts[2]), ha)
+            await show_section(cbq, parts[1], int(parts[2]), ha, cfg)
             await cbq.answer()
+        elif parts[0] == cbx.KIND_CALENDAR and len(parts) == 4:
+            await show_calendar(cbq, parts[1], parts[2], ha)
+            await cbq.answer()
+        elif parts[0] == cbx.KIND_MACRO_CONFIRM and len(parts) == 2:
+            await show_macro_confirm(cbq, int(parts[1]), cfg)
+            await cbq.answer()
+        elif parts[0] == cbx.KIND_MACRO_RUN and len(parts) == 2:
+            await run_macro(cbq, int(parts[1]), cfg, role, ha)
         elif parts[0] in (cbx.KIND_VIEW, cbx.KIND_ACTION, cbx.KIND_CONFIRM):
-            await handle_entity(cbq, parts, ha, cfg, store)
+            await handle_entity(cbq, parts, ha, cfg, store, role)
         else:
             await cbq.answer()
     except HomeAssistantError as e:
@@ -314,9 +432,75 @@ async def show_section(
     section: str,
     page: int,
     ha: HomeAssistantClient,
+    cfg: Config,
 ) -> None:
+    """Раздел меню: обычный список устройств или особый экран."""
+    if section == "macros":
+        items = macros.load(cfg.macros_file)
+        await _show(cbq, None, macros.macros_text(items), keyboards.macros_kb(items))
+        return
+    if section == "schedules":
+        items = schedules.load(cfg.schedules_file)
+        await _show(cbq, None, schedules.schedules_text(items), keyboards.schedules_kb())
+        return
+    if section == "calendar":
+        await show_calendar(cbq, "today", "", ha)
+        return
     states = await section_states(ha, section)
     await _show(cbq, None, cards.section_text(section, states, page), keyboards.section_kb(section, states, page))
+
+
+async def show_calendar(
+    cbq: CallbackQuery,
+    range_key: str,
+    calendar_id: str,
+    ha: HomeAssistantClient,
+) -> None:
+    """Карточка календаря за выбранный период."""
+    calendars = await calendar.fetch_calendars(ha)
+    start, end = calendar.period(range_key)
+    events_by_calendar: dict[str, list[dict]] = {}
+    for cal in calendars:
+        eid = str(cal.get("entity_id") or cal.get("name") or "")
+        if not eid:
+            continue
+        if calendar_id and eid != calendar_id and len(calendars) > 1:
+            continue
+        events = calendar.normalize(await calendar.fetch_events(ha, eid, start, end))
+        if events:
+            events_by_calendar[str(cal.get("name") or eid)] = events
+    await _show(
+        cbq, None,
+        calendar.calendar_text(events_by_calendar, range_key),
+        keyboards.calendar_kb(range_key, calendars, calendar_id),
+    )
+
+
+async def show_macro_confirm(cbq: CallbackQuery, index: int, cfg: Config) -> None:
+    """Карточка подтверждения макроса."""
+    items = macros.load(cfg.macros_file)
+    if index < 0 or index >= len(items):
+        await cbq.answer("⚠️ Макрос не найден")
+        return
+    macro = items[index]
+    await _show(cbq, None, macros.describe(macro), keyboards.macro_confirm_kb(index, macro))
+
+
+async def run_macro(cbq: CallbackQuery, index: int, cfg: Config, role: str, ha: HomeAssistantClient) -> None:
+    """Выполнить макрос после подтверждения."""
+    if role != "admin":
+        await cbq.answer("🚫 Только просмотр", show_alert=True)
+        return
+    items = macros.load(cfg.macros_file)
+    if index < 0 or index >= len(items):
+        await cbq.answer("⚠️ Макрос не найден")
+        return
+    macro = items[index]
+    states = await ha.states()
+    results = await macros.run_macro(ha, macro, states)
+    await _show(cbq, None, macros.format_result(macro, results), keyboards.macros_kb(items))
+    ok = sum(1 for _, good in results if good)
+    await cbq.answer(f"✅ Выполнено шагов: {ok}/{len(results)}")
 
 
 async def render_entity(
@@ -326,6 +510,7 @@ async def render_entity(
     page: int,
     ha: HomeAssistantClient,
     store: StateStore | None = None,
+    role: str = "admin",
 ) -> None:
     eid = cbx.resolve(token)
     if eid is None:
@@ -348,15 +533,25 @@ async def render_entity(
             history = await ha.history(eid, hours=24)
         except HomeAssistantError as e:
             log.warning("История для %s недоступна: %s", eid, e)
+    readonly = role != "admin"
+    domain = eid.split(".", 1)[0]
+    if domain in ("person", "device_tracker"):
+        person = presence.from_state(state)
+        text = presence.person_text(person, await ha.states())
+    else:
+        text = cards.entity_text(
+            state, history=history, alert_spec=_alert_spec(store, eid),
+            timers_note=_timers_note(eid),
+        )
     await _show(
         cbq, None,
-        cards.entity_text(state, history=history, alert_spec=_alert_spec(store, eid),
-                          timers_note=_timers_note(eid)),
+        text,
         keyboards.entity_kb(
             state, section, page,
             watched=watcher.is_watched(eid, _chat_id(cbq)),
             alert_spec=_alert_spec(store, eid),
             timers_active=len(timers.for_entity(eid)),
+            readonly=readonly,
         ),
     )
 
@@ -480,12 +675,17 @@ async def handle_entity(
     ha: HomeAssistantClient,
     cfg: Config,
     store: StateStore | None = None,
+    role: str = "admin",
 ) -> None:
     kind = parts[0]
     if kind == cbx.KIND_VIEW and len(parts) == 4:
         _, token, section, page_raw = parts
-        await render_entity(cbq, token, section, int(page_raw), ha, store)
+        await render_entity(cbq, token, section, int(page_raw), ha, store, role)
         await cbq.answer()
+        return
+
+    if kind in (cbx.KIND_ACTION, cbx.KIND_CONFIRM) and role != "admin":
+        await cbq.answer("🚫 Только просмотр", show_alert=True)
         return
 
     if kind in (cbx.KIND_ACTION, cbx.KIND_CONFIRM) and len(parts) == 6:
