@@ -255,12 +255,21 @@ async def _check_timers(bot: Bot, ha: HomeAssistantClient) -> None:
             timers_mod.cancel(timer_id)
 
 
+def presence_targets(states: list[dict]) -> list[dict]:
+    """Люди, о приходе/уходе которых стоит уведомлять.
+
+    Только сущности person: трекеры устройств (device_tracker) часто «дребезжат»
+    и не должны засорять чат.
+    """
+    return [p for p in presence_mod.collect(states) if p.get("domain") == "person"]
+
+
 async def _check_presence(bot: Bot, states: dict[str, dict], alert_chat_ids: set[int]) -> None:
     """Уведомления о приходе и уходе людей."""
     chats = notify_chats(alert_chat_ids)
     if not chats:
         return
-    for person in presence_mod.collect(list(states.values())):
+    for person in presence_targets(list(states.values())):
         eid = person["entity_id"]
         value = person["state"]
         prev = presence_state.get(eid)
@@ -299,6 +308,7 @@ async def run_watcher(
     store: StateStore | None = None,
     alerts_file: str = "alerts.json",
     alert_chat_ids: set[int] | None = None,
+    presence_notify: bool = False,
 ) -> None:
     """Фоновый цикл: таймеры — каждые 5 с, состояния — раз в interval секунд."""
     global _last_error
@@ -320,7 +330,8 @@ async def run_watcher(
             await _check_changes(bot, states)
             await _check_thresholds(bot, ha, states, alerts_file)
             await _check_critical(bot, states, alert_chat_ids or set())
-            await _check_presence(bot, states, alert_chat_ids or set())
+            if presence_notify:
+                await _check_presence(bot, states, alert_chat_ids or set())
             await _check_schedules(bot, ha, datetime.now(), schedules_file)
         except HomeAssistantConnectionError as e:
             key = retry.dedupe_key(str(e))

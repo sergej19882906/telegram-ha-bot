@@ -243,6 +243,28 @@ def turnoff_kb(any_on: bool) -> InlineKeyboardMarkup:
     return b.as_markup()
 
 
+def presence_kb(people: list[dict], trackers: list[dict]) -> InlineKeyboardMarkup:
+    """Люди — основными кнопками, трекеры устройств — отдельной группой."""
+    b = InlineKeyboardBuilder()
+    for p in people:
+        b.button(
+            text=f"👤 {short(p['name'], 22)} {'🏠' if p['state'] in ('home', 'home_') else '🚶'}",
+            callback_data=cbx.view_cb(p["entity_id"], "presence", 1),
+        )
+    if people:
+        b.adjust(1)
+    for t in trackers[:10]:
+        b.button(
+            text=f"📍 {short(t['name'], 20)}",
+            callback_data=cbx.view_cb(t["entity_id"], "presence", 1),
+        )
+    if trackers:
+        b.adjust(1)
+    b.row(InlineKeyboardButton(text="🔄 Обновить", callback_data=cbx.section_cb("presence", 1)))
+    b.row(InlineKeyboardButton(text="🏠 Меню", callback_data=cbx.menu_cb()))
+    return b.as_markup()
+
+
 def rooms_kb(rooms: list[dict]) -> InlineKeyboardMarkup:
     """Список комнат."""
     b = InlineKeyboardBuilder()

@@ -73,7 +73,17 @@ def presence_text(states: list[dict]) -> str:
         lines.append("🏠 <b>Дома:</b> никого")
     if away:
         lines.append(f"🚶 <b>Нет дома:</b> {', '.join(esc(p['name']) for p in away)}")
-    lines += ["", "<i>Нажмите на человека, чтобы открыть карточку.</i>"]
+    persons = [p for p in people if p["domain"] == "person"]
+    trackers = [p for p in people if p["domain"] != "person"]
+    if not persons:
+        lines += [
+            "",
+            "<i>Сущностей <code>person</code> в Home Assistant нет — есть только трекеры "
+            "устройств (MAC-адреса роутера). Уведомления о приходе и уходе по ним "
+            "не приходят; включить можно переменной <code>PRESENCE_NOTIFY=1</code>.</i>",
+        ]
+    elif trackers:
+        lines += ["", f"<i>Трекеров устройств: {len(trackers)} (уведомлений по ним нет)</i>"]
     return "\n".join(lines)
 
 

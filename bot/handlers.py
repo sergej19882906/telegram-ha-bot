@@ -480,6 +480,16 @@ async def show_section(
     if section == "calendar":
         await show_calendar(cbq, "today", "", ha)
         return
+    if section == "presence":
+        items = presence.collect(await ha.states())
+        persons = [p for p in items if p["domain"] == "person"]
+        trackers = [p for p in items if p["domain"] != "person"]
+        await _show(
+            cbq, None,
+            presence.presence_text(await ha.states()),
+            keyboards.presence_kb(persons, trackers),
+        )
+        return
     if section == "rooms":
         items, error = await rooms.load_rooms(ha)
         await _show(cbq, None, cards.rooms_text(items, lang, error), keyboards.rooms_kb(items))

@@ -120,6 +120,7 @@ async def main() -> None:
             store,
             cfg.alerts_file,
             set(cfg.alert_chat_ids),
+            cfg.presence_notify,
         )
     )
 

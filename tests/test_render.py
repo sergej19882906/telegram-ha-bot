@@ -335,6 +335,21 @@ kb = room_devices_kb(room_items[0])
 cbds = [b.callback_data for row in kb.inline_keyboard for b in row if b.callback_data]
 check(any(c.startswith("V|") for c in cbds), "устройства комнаты ведут в карточку")
 
+# ── раздел «👥 Люди» ──
+from bot.keyboards import presence_kb  # noqa: E402
+from bot.presence import presence_text  # noqa: E402
+
+people = [{"entity_id": "person.a", "name": "Анна", "domain": "person", "state": "home"}]
+trackers = [{"entity_id": "device_tracker.mac", "name": "00:9E:C8:B4:BA:D0", "domain": "device_tracker", "state": "home"}]
+kb = presence_kb(people, trackers)
+texts = [b.text for row in kb.inline_keyboard for b in row]
+check(any(t.startswith("👤 Анна") for t in texts), f"люди отдельными кнопками: {texts}")
+check(any(t.startswith("📍 00:9E") for t in texts), "трекеры отдельной группой")
+txt = presence_text([
+    {"entity_id": "device_tracker.mac", "state": "home", "attributes": {"friendly_name": "00:9E:C8:B4:BA:D0"}},
+])
+check("person" in txt and "PRESENCE_NOTIFY" in txt, f"подсказка про person: {txt}")
+
 # ── прочие клавиатуры ──
 kb = tech_kb()
 check(kb.inline_keyboard[0][0].callback_data == "T", "tech refresh cb")

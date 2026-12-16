@@ -36,6 +36,7 @@ class Config:
     default_lang: str = "ru"
     alerts_file: str = "alerts.json"   # пользовательские пороги и авто-реакции
     alert_chat_ids: frozenset[int] = frozenset()  # получатели тревожных уведомлений
+    presence_notify: bool = False      # уведомления о приходе/уходе (по умолчанию выкл)
     notify_host: str = "0.0.0.0"
     notify_port: int = 0
     notify_token: str = ""
@@ -68,6 +69,8 @@ class Config:
             default_lang=lang,
             alerts_file=(os.getenv("ALERTS_FILE") or "alerts.json").strip() or "alerts.json",
             alert_chat_ids=_parse_ids(os.getenv("ALERT_CHAT_IDS")),
+            presence_notify=(os.getenv("PRESENCE_NOTIFY") or "").strip().lower()
+            in ("1", "true", "yes", "on"),
             notify_host=(os.getenv("NOTIFY_HOST") or "0.0.0.0").strip(),
             notify_port=int(_parse_float(os.getenv("NOTIFY_PORT"), 0)),
             notify_token=(os.getenv("NOTIFY_TOKEN") or "").strip(),
