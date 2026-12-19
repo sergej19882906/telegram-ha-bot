@@ -17,12 +17,13 @@ from __future__ import annotations
 import logging
 import secrets
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from aiohttp import web
 
-from . import actions, cards, presence
+from . import __version__, actions, alerts, cards, energy, logbook, macros, presence, rooms, schedules
 from .config import Config
 from .ha import HomeAssistantClient
 from .storage import StateStore
@@ -341,6 +342,188 @@ class Panel:
             "state": (state or {}).get("state"),
         })
 
+    async def handle_rooms(self, request: web.Request) -> web.Response:
+        session, error = self._require(request)
+        if error is not None or session is None:
+            return error or web.json_response({"error": "unauthorized"}, status=401)
+        try:
+            items, err = await rooms.load_rooms(self.ha)
+        except Exception as e:
+            return web.json_response({"error": str(e)}, status=502)
+        return web.json_response({
+            "rooms": [
+                {
+                    "area_id": r["area_id"],
+                    "name": r["name"],
+                    "icon": r["icon"],
+                    "count": len(r["items"]),
+                    "items": r["items"][:30],
+                }
+                for r in items
+            ],
+            "error": err,
+        })
+
+    async def handle_energy(self, request: web.Request) -> web.Response:
+        session, error = self._require(request)
+        if error is not None or session is None:
+            return error or web.json_response({"error": "unauthorized"}, status=401)
+        try:
+            return web.json_response(await energy.summary(self.ha))
+        except Exception as e:
+            return web.json_response({"error": str(e)}, status=502)
+
+    async def handle_logbook(self, request: web.Request) -> web.Response:
+        session, error = self._require(request)
+        if error is not None or session is None:
+            return error or web.json_response({"error": "unauthorized"}, status=401)
+        hours = min(168, max(1, int(request.query.get("hours", "24") or 24)))
+        try:
+            return web.json_response(await logbook.summary(self.ha, hours=hours))
+        except Exception as e:
+            return web.json_response({"error": str(e)}, status=502)
+
+    async def handle_macros(self, request: web.Request) -> web.Response:
+        session, error = self._require(request)
+        if error is not None or session is None:
+            return error or web.json_response({"error": "unauthorized"}, status=401)
+        items = macros.load(self.cfg.macros_file)
+        return web.json_response({
+            "macros": [
+                {
+                    "index": i,
+                    "name": m["name"],
+                    "icon": m["icon"],
+                    "steps": [macros.step_text(s) for s in m["steps"]],
+                }
+                for i, m in enumerate(items)
+            ],
+            "can_run": session.role == "admin",
+        })
+
+    async def handle_macro_run(self, request: web.Request) -> web.Response:
+        session, error = self._require_admin(request)
+        if error is not None:
+            return error
+        if not self._csrf_ok(request):
+            return web.json_response({"error": "missing X-Panel-Request header"}, status=400)
+        try:
+            index = int(request.match_info.get("index", "-1"))
+        except ValueError:
+            index = -1
+        items = macros.load(self.cfg.macros_file)
+        if index < 0 or index >= len(items):
+            return web.json_response({"error": "macro not found"}, status=404)
+        macro = items[index]
+        try:
+            states = await self.ha.states()
+            results = await macros.run_macro(self.ha, macro, states)
+        except Exception as e:
+            return web.json_response({"error": str(e)}, status=502)
+        ok = sum(1 for _, good in results if good)
+        return web.json_response({
+            "ok": True,
+            "name": macro["name"],
+            "done": ok,
+            "total": len(results),
+            "steps": [{"text": t, "ok": good} for t, good in results],
+        })
+
+    async def handle_schedules(self, request: web.Request) -> web.Response:
+        session, error = self._require(request)
+        if error is not None or session is None:
+            return error or web.json_response({"error": "unauthorized"}, status=401)
+        items = schedules.load(self.cfg.schedules_file)
+        now = datetime.now()
+        return web.json_response({
+            "schedules": [
+                {
+                    "name": s["name"],
+                    "icon": s["icon"],
+                    "cron": s["cron"].expression,
+                    "description": s["cron"].describe(),
+                    "next_run": (
+                        s["cron"].next_run(now).strftime("%d.%m %H:%M")
+                        if s["cron"].next_run(now) else None
+                    ),
+                    "steps": len(s["steps"]),
+                }
+                for s in items
+            ],
+        })
+
+    async def handle_thresholds(self, request: web.Request) -> web.Response:
+        session, error = self._require(request)
+        if error is not None or session is None:
+            return error or web.json_response({"error": "unauthorized"}, status=401)
+        specs = dict(self.store.get_alerts())
+        try:
+            specs.update(alerts.load_file(self.cfg.alerts_file))
+        except Exception:
+            pass
+        return web.json_response({
+            "thresholds": [
+                {"entity_id": eid, **spec} for eid, spec in specs.items()
+            ],
+            "can_edit": session.role == "admin",
+        })
+
+    async def handle_threshold_set(self, request: web.Request) -> web.Response:
+        session, error = self._require_admin(request)
+        if error is not None:
+            return error
+        if not self._csrf_ok(request):
+            return web.json_response({"error": "missing X-Panel-Request header"}, status=400)
+        try:
+            payload = await request.json()
+        except Exception:
+            return web.json_response({"error": "invalid json"}, status=400)
+        eid = str((payload or {}).get("entity_id", ""))
+        mode = str((payload or {}).get("mode", ""))
+        if not eid or mode not in ("above", "below", "off"):
+            return web.json_response({"error": "bad request"}, status=400)
+        spec = dict(self.store.get_alerts().get(eid) or {})
+        if mode == "off":
+            self.store.remove_alert(eid)
+            spec = {}
+        else:
+            try:
+                spec[mode] = float((payload or {}).get("value"))  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                return web.json_response({"error": "bad value"}, status=400)
+            self.store.set_alert(eid, spec)
+        self.store.flush()
+        return web.json_response({"ok": True, "entity_id": eid, "spec": spec})
+
+    async def handle_settings(self, request: web.Request) -> web.Response:
+        session, error = self._require(request)
+        if error is not None or session is None:
+            return error or web.json_response({"error": "unauthorized"}, status=401)
+        try:
+            conf = await self.ha.config()
+            entities = len(await self.ha.states())
+        except Exception:
+            conf, entities = {}, 0
+        return web.json_response({
+            "role": session.role,
+            "bot_version": __version__,
+            "ha_version": conf.get("version"),
+            "location": (conf.get("location") or {}).get("name"),
+            "entities": entities,
+            "ha_url": self.cfg.ha_base_url,
+            "panel_host": self.cfg.panel_host,
+            "notify_enabled": bool(self.cfg.notify_port),
+            "watchdog_interval": self.cfg.watchdog_interval,
+            "watchdog_command": self.cfg.watchdog_command,
+            "default_lang": self.cfg.default_lang,
+            "files": {
+                "state": self.cfg.state_file,
+                "macros": self.cfg.macros_file,
+                "schedules": self.cfg.schedules_file,
+                "alerts": self.cfg.alerts_file,
+            },
+        })
+
     async def handle_index(self, request: web.Request) -> web.Response:
         """Статика панели."""
         path = ui_file()
@@ -362,6 +545,15 @@ class Panel:
         app.router.add_get("/api/entities", self.handle_entities)
         app.router.add_get("/api/entity/{entity_id}", self.handle_entity)
         app.router.add_post("/api/entity/{entity_id}/action", self.handle_action)
+        app.router.add_get("/api/rooms", self.handle_rooms)
+        app.router.add_get("/api/energy", self.handle_energy)
+        app.router.add_get("/api/logbook", self.handle_logbook)
+        app.router.add_get("/api/macros", self.handle_macros)
+        app.router.add_post("/api/macros/{index}/run", self.handle_macro_run)
+        app.router.add_get("/api/schedules", self.handle_schedules)
+        app.router.add_get("/api/thresholds", self.handle_thresholds)
+        app.router.add_post("/api/thresholds", self.handle_threshold_set)
+        app.router.add_get("/api/settings", self.handle_settings)
         app.router.add_get("/panel", self.handle_index)
         app.router.add_get("/panel/", self.handle_index)
 

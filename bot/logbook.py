@@ -123,3 +123,19 @@ def logbook_text(rows: list[dict], key: str, page: int = 1) -> str:
     lines.append("")
     lines.append(f"<i>Событий: {len(rows)} · стр. {page}/{pages}</i>")
     return "\n".join(lines)
+
+
+async def summary(ha: HomeAssistantClient, hours: int = 24) -> dict[str, Any]:
+    """События журнала для веб-панели (без Telegram-текста)."""
+    rows = await fetch(ha, hours=hours)
+    events = [
+        {
+            "when": str(r.get("when", "")),
+            "name": str(r.get("name") or r.get("entity_id", "")),
+            "entity_id": str(r.get("entity_id", "")),
+            "state": str(r.get("state") or ""),
+            "domain": str(r.get("entity_id", "")).split(".", 1)[0],
+        }
+        for r in rows
+    ]
+    return {"events": events, "total": len(events), "hours": hours}

@@ -133,10 +133,42 @@ def power_series(power_sensors: list[dict], stats: list[dict]) -> list[float]:
     return series
 
 
+async def summary(ha: HomeAssistantClient) -> dict[str, Any]:
+    """Сводка по энергии для веб-панели (без Telegram-текста)."""
+    states = await ha.states()
+    energy_sensors, power_sensors = collect(states)
+    ids = [
+        str(s["entity_id"]) for s in (energy_sensors + power_sensors) if s.get("entity_id")
+    ]
+    stats = await statistics(ha, ids, hours=24)
+    total, rows = current_power(power_sensors)
+    kwh = daily_consumption(energy_sensors, stats)
+    series = power_series(power_sensors, stats)
+    consumers = [
+        {
+            "entity_id": r["state"].get("entity_id"),
+            "name": (r["state"].get("attributes") or {}).get("friendly_name")
+            or r["state"].get("entity_id"),
+            "value": round(r["value"], 1),
+            "unit": r["unit"],
+        }
+        for r in rows[:10]
+    ]
+    return {
+        "power_w": round(total, 1),
+        "today_kwh": round(kwh, 2),
+        "series": [round(v, 1) for v in series],
+        "consumers": consumers,
+        "has_power_sensors": bool(power_sensors),
+        "has_energy_sensors": bool(energy_sensors),
+    }
+
+
 def energy_text(
     states: list[dict],
     stats: list[dict],
 ) -> str:
+    """Текст карточки энергии."""
     """Текст карточки энергии."""
     energy_sensors, power_sensors = collect(states)
     total, rows = current_power(power_sensors)

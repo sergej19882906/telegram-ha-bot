@@ -70,6 +70,12 @@ class FakeHA:
         self.calls.append((domain, service, entity_id, data))
         return []
 
+    async def ws_command(self, command: str):
+        return []
+
+    async def _request(self, method: str, path: str, ok_404: bool = False):
+        return []
+
 
 def make_panel():
     cfg = Config(
@@ -161,11 +167,73 @@ async def run() -> None:
                                  json={"action": "hack"}, headers={"X-Panel-Request": "1"})
         check(resp.status == 400, f"неизвестное действие — 400: {resp.status}")
 
+        # ── комнаты ──
+        resp = await client.get("/api/rooms")
+        check(resp.status == 200, f"комнаты: {resp.status}")
+        check("rooms" in (await resp.json()), "список комнат")
+
+        # ── энергия ──
+        resp = await client.get("/api/energy")
+        check(resp.status == 200, f"энергия: {resp.status}")
+        en = await resp.json()
+        check("power_w" in en and "consumers" in en, f"данные энергии: {list(en)}")
+
+        # ── журнал ──
+        resp = await client.get("/api/logbook?hours=24")
+        check(resp.status == 200, f"журнал: {resp.status}")
+        check("events" in (await resp.json()), "события журнала")
+
+        # ── сценарии ──
+        resp = await client.get("/api/macros")
+        check(resp.status == 200, f"сценарии: {resp.status}")
+        macros_data = await resp.json()
+        check("macros" in macros_data, "список сценариев")
+        resp = await client.post("/api/macros/0/run", json={}, headers={"X-Panel-Request": "1"})
+        check(resp.status in (200, 404), f"запуск сценария: {resp.status}")
+        resp = await client.post("/api/macros/0/run", json={})
+        check(resp.status == 400, f"запуск без CSRF — 400: {resp.status}")
+
+        # ── расписание ──
+        resp = await client.get("/api/schedules")
+        check(resp.status == 200, f"расписание: {resp.status}")
+        check("schedules" in (await resp.json()), "список задач")
+
+        # ── пороги ──
+        resp = await client.get("/api/thresholds")
+        check(resp.status == 200, f"пороги: {resp.status}")
+        thr = await resp.json()
+        check("thresholds" in thr and thr["can_edit"] is True, "пороги доступны админу")
+        resp = await client.post("/api/thresholds",
+                                 json={"entity_id": "sensor.temp", "mode": "above", "value": 30},
+                                 headers={"X-Panel-Request": "1"})
+        check(resp.status == 200, f"установка порога: {resp.status}")
+        thr = await (await client.get("/api/thresholds")).json()
+        check(any(t["entity_id"] == "sensor.temp" for t in thr["thresholds"]), "порог сохранён")
+        resp = await client.post("/api/thresholds",
+                                 json={"entity_id": "sensor.temp", "mode": "off"},
+                                 headers={"X-Panel-Request": "1"})
+        check(resp.status == 200, "порог снят")
+        resp = await client.post("/api/thresholds",
+                                 json={"entity_id": "sensor.temp", "mode": "above"},
+                                 headers={"X-Panel-Request": "1"})
+        check(resp.status == 400, f"без значения — 400: {resp.status}")
+
+        # ── настройки ──
+        resp = await client.get("/api/settings")
+        check(resp.status == 200, f"настройки: {resp.status}")
+        st = await resp.json()
+        check(st["role"] == "admin", "роль в настройках")
+        check("ha_token" not in str(st), "токен HA не отдаётся")
+        check("bot_version" in st, "версия бота")
+
         # ── статика панели ──
         resp = await client.get("/panel")
         check(resp.status == 200, f"панель отдаётся: {resp.status}")
         html = await resp.text()
         check("Вход в панель" in html and "/api/overview" in html, "страница панели на месте")
+        for tab in ("home", "devices", "rooms", "energy", "logbook", "macros", "schedules",
+                    "thresholds", "settings"):
+            check(f'"{tab}"' in html, f"вкладка {tab} есть в интерфейсе")
 
         # ── выход ──
         resp = await client.post("/logout", headers={"X-Panel-Request": "1"})
@@ -190,6 +258,8 @@ async def run() -> None:
                                  json={"action": "toggle"}, headers={"X-Panel-Request": "1"})
         check(resp.status == 403, f"наблюдатель: действие запрещено — 403: {resp.status}")
         check(not ha2.calls, "сервис не вызван")
+        macros_viewer = await (await client.get("/api/macros")).json()
+        check(macros_viewer["can_run"] is False, "наблюдатель не запускает сценарии")
 
     # ── без входа API недоступно ──
     panel3, _ha3, _s3 = make_panel()
