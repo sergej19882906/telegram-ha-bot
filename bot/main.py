@@ -16,6 +16,7 @@ from aiogram.types import BotCommand
 
 from . import callbacks as cbx
 from . import notify as notify_mod
+from . import panel as panel_mod
 from . import timers, watcher
 from .config import Config
 from .ha import HomeAssistantClient, HomeAssistantError
@@ -125,19 +126,35 @@ async def main() -> None:
     )
 
     notify_server = None
-    if cfg.notify_port:
+    panel = None
+    panel_port = cfg.panel_port
+    panel_host = cfg.panel_host
+    notify_port = cfg.notify_port
+    if panel_port and not notify_port:
+        # панель живёт на своём порту, если приёмник уведомлений выключен
+        notify_port = panel_port
+        panel_host = panel_host
+    if notify_port:
         try:
+            panel = panel_mod.Panel(cfg, ha, store)
             notify_server = notify_mod.NotifyServer(
-                cfg.notify_host,
-                cfg.notify_port,
+                cfg.notify_host if cfg.notify_port else panel_host,
+                notify_port,
                 cfg.notify_token,
                 bot,
                 lambda: _known_chats(store, cfg),
                 cfg.default_lang,
+                extra_setup=panel.register if cfg.panel_port else None,
             )
             await notify_server.start()
+            if cfg.panel_port:
+                log.info(
+                    "Веб-панель: http://%s:%s/panel (роль определяется токеном)",
+                    panel_host,
+                    panel_port,
+                )
         except OSError as e:
-            log.warning("Приёмник уведомлений не запустился: %s", e)
+            log.warning("Приёмник уведомлений/панель не запустились: %s", e)
             notify_server = None
 
     watchdog_task = None

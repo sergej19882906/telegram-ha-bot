@@ -55,6 +55,10 @@ class Config:
     notify_token: str = ""
     watchdog_interval: float = 0.0
     watchdog_command: str = ""
+    panel_host: str = "127.0.0.1"   # веб-панель по умолчанию только локально
+    panel_port: int = 0             # 0 = панель выключена
+    panel_token: str = ""           # админ-токен панели
+    panel_read_token: str = ""      # токен только для просмотра
     log_file: str = ""
     request_timeout: float = 10.0
     state_refresh_delay: float = 0.4  # пауза перед перечитыванием состояния после действия
@@ -89,6 +93,10 @@ class Config:
             notify_token=(os.getenv("NOTIFY_TOKEN") or "").strip(),
             watchdog_interval=_parse_float(os.getenv("NOTIFY_WATCHDOG_INTERVAL"), 0.0),
             watchdog_command=(os.getenv("NOTIFY_WATCHDOG_COMMAND") or "").strip(),
+            panel_host=(os.getenv("PANEL_HOST") or "127.0.0.1").strip(),
+            panel_port=int(_parse_float(os.getenv("PANEL_PORT"), 0)),
+            panel_token=(os.getenv("PANEL_TOKEN") or "").strip(),
+            panel_read_token=(os.getenv("PANEL_READ_TOKEN") or "").strip(),
             log_file=(os.getenv("LOG_FILE") or "").strip(),
             request_timeout=_parse_float(os.getenv("HA_TIMEOUT"), 10.0),
             watch_interval=max(5.0, _parse_float(os.getenv("WATCH_INTERVAL"), 30.0)),

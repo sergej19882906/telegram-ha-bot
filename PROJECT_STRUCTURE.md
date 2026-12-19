@@ -29,6 +29,7 @@ telegram-ha-bot/
 │   ├── rooms.py             # комнаты из area_registry
 │   ├── aliases.py           # псевдонимы устройств из реестра HA
 │   ├── notify.py            # HTTP-приёмник /notify и сторож уведомлений
+│   ├── panel.py             # веб-панель: роли, JSON API, статика
 │   ├── i18n.py              # строки интерфейса ru/en
 │   ├── text.py              # разбивка длинных сообщений под лимит Telegram
 │   ├── retry.py             # повторяемые вызовы с backoff
@@ -47,6 +48,10 @@ telegram-ha-bot/
 │   ├── test_presence_notify.py # переключатель уведомлений о присутствии
 │   ├── test_aliases.py      # псевдонимы устройств и нижнее меню
 │   ├── test_scripts.py      # эксплуатационные скрипты и healthcheck
+│   ├── test_i18n_cards.py   # полнота i18n и английские карточки
+│   ├── test_misc.py         # одиночный ALLOWED_USER_ID, отпечаток токена
+│   ├── test_panel.py        # веб-панель: роли, API, CSRF
+│   ├── test_panel_integration.py # /notify и /panel на одном порту
 │   └── smoke_dispatcher.py  # сборка диспетчера
 ├── .github/workflows/
 │   ├── tests.yml            # CI: ruff, mypy, тесты (Python 3.12 и 3.13)

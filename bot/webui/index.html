@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Умный дом — панель</title>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --line:#2a2f3a;
+    --text:#e8eaf0; --muted:#9aa3b2; --accent:#4f8cff; --ok:#3ecf8e;
+    --warn:#f5a524; --err:#f2555a;
+    --radius:14px;
+  }
+  @media (prefers-color-scheme: light){
+    :root{ --bg:#f4f6fa; --panel:#fff; --panel2:#f0f3f8; --line:#dde3ec;
+           --text:#1b1f27; --muted:#5f6b7d; --accent:#2563eb; --ok:#17915f;
+           --warn:#b45309; --err:#c62b2f; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
+  a{color:var(--accent)}
+  .wrap{max-width:1100px;margin:0 auto;padding:20px 16px 60px}
+  header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:20px}
+  header h1{font-size:20px;margin:0;font-weight:650}
+  .spacer{flex:1}
+  .tab{display:inline-flex;background:var(--panel);border:1px solid var(--line);
+       border-radius:999px;padding:4px}
+  .tab button{background:none;border:0;color:var(--muted);padding:7px 16px;border-radius:999px;
+       cursor:pointer;font-size:14px;font-weight:550}
+  .tab button.active{background:var(--accent);color:#fff}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px}
+  .grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));margin-bottom:18px}
+  .stat{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px}
+  .stat .k{color:var(--muted);font-size:13px}
+  .stat .v{font-size:24px;font-weight:650;margin-top:2px}
+  .stat .v small{font-size:14px;color:var(--muted);font-weight:500}
+  .row{display:flex;align-items:center;gap:12px;padding:12px 14px;background:var(--panel);
+       border:1px solid var(--line);border-radius:12px;margin-bottom:8px}
+  .row .ic{font-size:20px;width:26px;text-align:center}
+  .row .nm{flex:1;min-width:0}
+  .row .nm b{display:block;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .row .nm span{color:var(--muted);font-size:13px}
+  .badge{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);
+         border:1px solid var(--line);border-radius:999px;padding:3px 10px}
+  .badge.on{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,var(--line))}
+  .badge.off{color:var(--muted)}
+  .btn{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:10px;
+       padding:7px 12px;cursor:pointer;font-size:13.5px;font-weight:550}
+  .btn:hover{border-color:var(--accent)}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  .btn:disabled{opacity:.5;cursor:not-allowed}
+  input,select{background:var(--panel2);border:1px solid var(--line);color:var(--text);
+       border-radius:10px;padding:9px 12px;font-size:14px;min-width:0}
+  .login{max-width:380px;margin:8vh auto}
+  .login h2{margin:0 0 4px;font-size:18px}
+  .login p{color:var(--muted);margin:0 0 16px;font-size:13.5px}
+  .login form{display:flex;gap:8px}
+  .login input{flex:1}
+  .muted{color:var(--muted)}
+  .alert{display:flex;gap:10px;align-items:center;background:var(--panel);border:1px solid var(--err);
+         border-radius:12px;padding:12px 14px;margin-bottom:10px}
+  .alert.warn{border-color:var(--warn)}
+  .modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;
+         justify-content:center;padding:16px;z-index:20}
+  .modal .box{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+         padding:18px;width:min(520px,100%);max-height:88vh;overflow:auto}
+  .modal h3{margin:0 0 10px;font-size:17px}
+  .modal pre{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;
+       overflow:auto;font-size:12.5px;max-height:40vh}
+  .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--text);
+         color:var(--bg);padding:10px 16px;border-radius:999px;font-size:14px;z-index:30}
+  .hidden{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <section id="login" class="card login">
+    <h2>Вход в панель</h2>
+    <p>Введите токен из <code>.env</code>: <code>PANEL_TOKEN</code> — управление,
+       <code>PANEL_READ_TOKEN</code> — только просмотр.</p>
+    <form id="login-form">
+      <input id="token" type="password" placeholder="Токен" autocomplete="current-password" required>
+      <button class="btn primary" type="submit">Войти</button>
+    </form>
+    <p id="login-error" class="muted" style="color:var(--err);margin-top:10px"></p>
+  </section>
+
+  <section id="app" class="hidden">
+    <header>
+      <h1 id="title">🏠 Умный дом</h1>
+      <div class="spacer"></div>
+      <div class="tab">
+        <button data-tab="home" class="active">Дом</button>
+        <button data-tab="devices">Устройства</button>
+      </div>
+      <span id="role" class="badge"></span>
+      <button id="logout" class="btn">Выйти</button>
+    </header>
+
+    <div id="view-home">
+      <div id="alerts"></div>
+      <div id="stats" class="grid"></div>
+      <h3 style="font-size:15px;margin:22px 0 10px">Проблемные устройства</h3>
+      <div id="problems"></div>
+    </div>
+
+    <div id="view-devices" class="hidden">
+      <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap">
+        <input id="q" placeholder="Поиск по названию…" style="flex:1;min-width:180px">
+        <select id="domain">
+          <option value="">Все типы</option>
+          <option value="light">Свет</option>
+          <option value="switch">Розетки</option>
+          <option value="climate">Климат</option>
+          <option value="cover">Шторы</option>
+          <option value="sensor">Датчики</option>
+          <option value="binary_sensor">Бинарные</option>
+          <option value="media_player">Медиа</option>
+          <option value="lock">Замки</option>
+          <option value="fan">Вентиляторы</option>
+          <option value="scene">Сцены</option>
+          <option value="automation">Автоматизации</option>
+        </select>
+        <button id="reload" class="btn">Обновить</button>
+      </div>
+      <div id="devices"></div>
+      <div id="pager" style="display:flex;gap:8px;align-items:center;margin-top:12px"></div>
+    </div>
+  </section>
+</div>
+
+<div id="modal" class="modal hidden"><div class="box" id="modal-box"></div></div>
+
+<script>
+const CSRF = {"X-Panel-Request": "1"};
+let ROLE = "viewer";
+let PAGE = 1;
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
+  ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+
+async function api(path, opts = {}) {
+  const init = {credentials: "same-origin", ...opts};
+  if (init.method && init.method !== "GET") {
+    init.headers = {...CSRF, ...(opts.headers || {})};
+    if (init.body && typeof init.body !== "string") {
+      init.headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(init.body);
+    }
+  }
+  const res = await fetch(path, init);
+  if (res.status === 401) { showLogin(); throw new Error("unauthorized"); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.status);
+  return data;
+}
+
+function toast(text) {
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.textContent = text;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 2600);
+}
+
+function showLogin() {
+  $("app").classList.add("hidden");
+  $("login").classList.remove("hidden");
+}
+
+async function doLogin(e) {
+  e.preventDefault();
+  $("login-error").textContent = "";
+  try {
+    const data = await api("/login", {method: "POST", body: {token: $("token").value}});
+    ROLE = data.role;
+    $("token").value = "";
+    $("login").classList.add("hidden");
+    $("app").classList.remove("hidden");
+    $("role").textContent = data.role === "admin" ? "админ" : "просмотр";
+    await loadHome();
+  } catch (err) {
+    $("login-error").textContent = "Неверный токен";
+  }
+}
+
+function stat(key, value, sub) {
+  return `<div class="stat"><div class="k">${esc(key)}</div>
+          <div class="v">${value}${sub ? ` <small>${esc(sub)}</small>` : ""}</div></div>`;
+}
+
+async function loadHome() {
+  const d = await api("/api/overview");
+  $("title").textContent = "🏠 " + (d.location || "Умный дом");
+  $("stats").innerHTML = [
+    stat("Свет", `${d.lights.on}<small> / ${d.lights.total}</small>`),
+    stat("Температура", d.climate.current != null ? d.climate.current + "°" : "—",
+         d.climate.target != null ? `→ ${d.climate.target}°` : ""),
+    stat("Замки", `${d.locks.locked}<small> / ${d.locks.total}</small>`),
+    stat("Нагрузка", d.power_w ? Math.round(d.power_w) + " <small>Вт</small>" : "—"),
+    stat("Дома", d.presence.home.length ? d.presence.home.join(", ") : "никого"),
+    stat("Сущностей", d.entities_total),
+  ].join("");
+  $("alerts").innerHTML = (d.alerts || []).map((a) =>
+    `<div class="alert"><span>🚨</span><div><b>${esc(a.name)}</b>
+     <div class="muted">${esc(a.text)}</div></div></div>`).join("");
+  $("problems").innerHTML = (d.problems || []).length
+    ? (d.problems || []).map((p) =>
+        `<div class="row"><span class="ic">⚠️</span><div class="nm"><b>${esc(p.name)}</b>
+         <span>${esc(p.state)}</span></div></div>`).join("")
+    : `<div class="muted" style="padding:6px 2px">Все устройства на связи ✓</div>`;
+}
+
+async function loadDevices(page = 1) {
+  PAGE = page;
+  const q = $("q").value.trim();
+  const domain = $("domain").value;
+  const d = await api(`/api/entities?page=${page}&size=60&q=${encodeURIComponent(q)}&domain=${encodeURIComponent(domain)}`);
+  $("devices").innerHTML = d.items.length ? d.items.map((it) => {
+    const on = it.state === "on" || it.state === "playing" || it.state === "open";
+    const st = it.brightness != null ? it.brightness + "%" : (it.state ?? "—");
+    return `<div class="row"><span class="ic">${esc(it.icon)}</span>
+      <div class="nm"><b>${esc(it.name)}</b><span>${esc(it.entity_id)}</span></div>
+      <span class="badge ${on ? "on" : "off"}">${esc(st)}</span>
+      <button class="btn" onclick="openEntity('${encodeURIComponent(it.entity_id)}')">Открыть</button>
+    </div>`;
+  }).join("") : `<div class="muted" style="padding:8px 2px">Ничего не найдено</div>`;
+  $("pager").innerHTML = d.pages > 1
+    ? `<button class="btn" ${page <= 1 ? "disabled" : ""} onclick="loadDevices(${page - 1})">← Назад</button>
+       <span class="muted">Стр. ${page} из ${d.pages} · всего ${d.total}</span>
+       <button class="btn" ${page >= d.pages ? "disabled" : ""} onclick="loadDevices(${page + 1})">Вперёд →</button>`
+    : `<span class="muted">Всего ${d.total}</span>`;
+}
+
+async function openEntity(eid) {
+  const id = decodeURIComponent(eid);
+  const d = await api(`/api/entity/${encodeURIComponent(id)}`);
+  const attrs = Object.entries(d.attributes || {})
+    .map(([k, v]) => `<div class="muted">${esc(k)}: <b>${esc(typeof v === "object" ? JSON.stringify(v) : v)}</b></div>`)
+    .join("");
+  let controls = "";
+  if (d.can_control) {
+    const btns = [];
+    if (d.actions.includes("toggle")) {
+      btns.push(`<button class="btn primary" onclick="act('${id}','toggle')">Включить/выключить</button>`);
+    }
+    if (d.domain === "light" && d.attributes.brightness != null) {
+      btns.push(`<button class="btn" onclick="act('${id}','bri','50')">Яркость 50%</button>`);
+      btns.push(`<button class="btn" onclick="act('${id}','bri','100')">Яркость 100%</button>`);
+    }
+    if (d.domain === "climate" && d.actions.includes("temp")) {
+      btns.push(`<button class="btn" onclick="act('${id}','temp','22')">Температура 22°</button>`);
+    }
+    if (d.actions.includes("op")) {
+      btns.push(`<button class="btn" onclick="act('${id}','op','open')">Открыть</button>`);
+      btns.push(`<button class="btn" onclick="act('${id}','op','close')">Закрыть</button>`);
+    }
+    if (d.domain === "lock") {
+      btns.push(`<button class="btn" onclick="act('${id}','lock')">Запереть</button>`);
+      btns.push(`<button class="btn" onclick="act('${id}','unlock')">Открыть</button>`);
+    }
+    controls = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">${btns.join("")}</div>`;
+  } else {
+    controls = `<div class="muted" style="margin-top:12px">Роль «просмотр» — управление недоступно.</div>`;
+  }
+  const history = (d.history || []).length
+    ? `<h4 style="margin:16px 0 6px">История за 24 ч</h4><pre>${esc(d.history.join(", "))}</pre>` : "";
+  $("modal-box").innerHTML = `
+    <h3>${esc(d.icon)} ${esc(d.name)}</h3>
+    <div class="muted" style="margin-bottom:10px">${esc(d.entity_id)} · ${esc(d.state ?? "—")}</div>
+    ${attrs ? `<div>${attrs}</div>` : ""}
+    ${history}
+    ${controls}
+    <div style="display:flex;gap:8px;margin-top:16px;justify-content:flex-end">
+      <button class="btn" onclick="closeModal()">Закрыть</button>
+    </div>`;
+  $("modal").classList.remove("hidden");
+}
+
+async function act(eid, action, arg = "") {
+  try {
+    const d = await api(`/api/entity/${encodeURIComponent(eid)}/action`,
+      {method: "POST", body: {action, arg}});
+    toast(d.message || "Готово");
+    closeModal();
+    await loadHome();
+    await loadDevices(PAGE);
+  } catch (e) {
+    toast("Ошибка: " + e.message);
+  }
+}
+
+function closeModal() { $("modal").classList.remove("hidden"); $("modal").classList.add("hidden"); }
+
+document.querySelectorAll(".tab button").forEach((btn) => {
+  btn.onclick = async () => {
+    document.querySelectorAll(".tab button").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    $("view-home").classList.toggle("hidden", btn.dataset.tab !== "home");
+    $("view-devices").classList.toggle("hidden", btn.dataset.tab !== "devices");
+    if (btn.dataset.tab === "devices") await loadDevices(1);
+  };
+});
+
+$("login-form").onsubmit = doLogin;
+$("logout").onclick = async () => { await api("/logout", {method: "POST"}).catch(() => {}); showLogin(); };
+$("reload").onclick = () => loadDevices(PAGE);
+$("q").oninput = () => { clearTimeout(window.__t); window.__t = setTimeout(() => loadDevices(1), 300); };
+$("domain").onchange = () => loadDevices(1);
+
+(async () => {
+  try {
+    const who = await api("/api/whoami");
+    ROLE = who.role;
+    $("login").classList.add("hidden");
+    $("app").classList.remove("hidden");
+    $("role").textContent = ROLE === "admin" ? "админ" : "просмотр";
+    await loadHome();
+  } catch (e) { showLogin(); }
+})();
+</script>
+</body>
+</html>

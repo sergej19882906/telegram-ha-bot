@@ -55,7 +55,7 @@ jobs:
         run: python -X utf8 tests/test_render.py
 
       - name: Build executable
-        run: pyinstaller --onefile --clean --name telegram-ha-bot launcher.py
+        run: pyinstaller --onefile --clean --name telegram-ha-bot --add-data "bot/webui:bot/webui" launcher.py
 
       - name: Stage and pack
         shell: bash

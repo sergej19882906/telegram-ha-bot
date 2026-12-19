@@ -43,6 +43,7 @@ class NotifyServer:
         bot: Bot,
         notify_targets: Any,
         language: str = "ru",
+        extra_setup: Any = None,
     ) -> None:
         self.host = host
         self.port = port
@@ -50,6 +51,7 @@ class NotifyServer:
         self.bot = bot
         self.notify_targets = notify_targets
         self.language = language
+        self.extra_setup = extra_setup
         self._runner: web.AppRunner | None = None
         self._last_marker: str | None = None
         self._marker_seen_at: float | None = None
@@ -59,6 +61,8 @@ class NotifyServer:
         app = web.Application()
         app.router.add_post("/notify", self._handle_notify)
         app.router.add_get("/health", self._handle_health)
+        if self.extra_setup is not None:
+            self.extra_setup(app)
         self._runner = web.AppRunner(app, access_log=None)
         await self._runner.setup()
         site = web.TCPSite(self._runner, self.host, self.port)
