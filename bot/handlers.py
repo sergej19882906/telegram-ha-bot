@@ -18,11 +18,13 @@ from aiogram.types import (
     CallbackQuery,
     InlineKeyboardMarkup,
     Message,
+    ReplyKeyboardRemove,
 )
 
 from . import (
     actions,
     alerts,
+    aliases,
     calendar,
     cards,
     commands,
@@ -190,6 +192,72 @@ async def _prompt_search_chat(bot: Bot, chat_id: int) -> None:  # noqa: ANN001
     )
 
 
+def _reply_button_action(text: str, lang: str) -> str | None:
+    """Какое действие запускает кнопка нижнего меню (или None)."""
+    stripped = text.strip()
+    for key, action in (
+        ("btn.control", "control"), ("btn.states", "states"), ("btn.rooms", "rooms"),
+        ("btn.macros", "macros"), ("btn.help", "help"), ("btn.status", "status"),
+    ):
+        if stripped == i18n.t(key, lang):
+            return action
+    return None
+
+
+async def _send_help(message: Message, lang: str) -> None:
+    keys = [
+        "help.start", "help.search", "help.status", "help.on", "help.off", "help.toggle",
+        "help.set", "help.state", "help.room", "help.scene", "help.timer", "help.timers",
+        "help.alloff", "help.testnotify", "help.lang",
+    ]
+    lines = [i18n.t("help.title", lang)]
+    lines += [f"• {i18n.t(k, lang)}" for k in keys]
+    await message.answer("\n".join(lines))
+
+
+async def _send_state_summary(
+    message: Message,
+    ha: HomeAssistantClient,
+    lang: str,
+    query: str,
+) -> None:
+    """Состояние одного устройства или всех."""
+    states = await ha.states()
+    if query:
+        aliases_map = await aliases.get_aliases(ha)
+        matches = commands.match_entities(states, query, aliases=aliases_map)
+        if not matches:
+            await message.answer(i18n.t("help.notfound", lang, query=query))
+            return
+        lines = [i18n.t("state.title", lang)] + commands.summarize(matches, limit=10)
+    else:
+        lines = [i18n.t("state.title", lang)] + commands.summarize(states, limit=20)
+    await message.answer("\n".join(lines))
+
+
+async def _send_rooms_overview(
+    message: Message,
+    ha: HomeAssistantClient,
+    lang: str,
+    query: str,
+) -> None:
+    """Список комнат или устройства конкретной комнаты."""
+    items, error = await rooms.load_rooms(ha)
+    if not query:
+        await message.answer(cards.rooms_text(items, lang, error))
+        return
+    found = rooms.find_room(items, query)
+    if not found:
+        await message.answer(i18n.t("help.notfound", lang, query=query))
+        return
+    lines = [i18n.t("rooms.title", lang)]
+    for room in found:
+        lines.append(f"{room['icon']} <b>{esc(room['name'])}</b>")
+        for item in room["items"]:
+            lines.append(i18n.t("rooms.device", lang, name=esc(item["name"]), state=esc(item["state"])))
+    await message.answer("\n".join(lines))
+
+
 async def _turnoff_targets(ha: HomeAssistantClient) -> tuple[list[str], list[str]]:
     states = await ha.states()
     lights = [
@@ -225,9 +293,26 @@ def _timers_note(entity_id: str) -> str:
 
 
 @router.message(CommandStart(), PRIVATE_CHAT)
-async def cmd_start(message: Message, state: FSMContext, ha: HomeAssistantClient) -> None:
+async def cmd_start(
+    message: Message,
+    state: FSMContext,
+    ha: HomeAssistantClient,
+    lang: str = "ru",
+) -> None:
     await state.clear()
-    await _home_or_error(message, ha)
+    await _home_or_error(message, ha, lang)
+    await _attach_reply_kb(message, lang)
+
+
+async def _attach_reply_kb(message: Message, lang: str) -> None:
+    """Показать нижнее постоянное меню (быстрые кнопки)."""
+    try:
+        await message.answer(
+            i18n.t("btn.hint", lang),
+            reply_markup=keyboards.main_reply_kb(lang),
+        )
+    except Exception as e:
+        log.warning("Не удалось показать нижнее меню: %s", e)
 
 
 @router.message(Command("search"), PRIVATE_CHAT)
@@ -276,14 +361,45 @@ async def search_query(message: Message, state: FSMContext, ha: HomeAssistantCli
 
 
 @router.message(PRIVATE_CHAT)
-async def fallback(message: Message, state: FSMContext, ha: HomeAssistantClient, role: str = "admin") -> None:
+async def fallback(
+    message: Message,
+    state: FSMContext,
+    ha: HomeAssistantClient,
+    cfg: Config,
+    role: str = "admin",
+    lang: str = "ru",
+) -> None:
     await state.clear()
     text = (message.text or "").strip()
+
+    # кнопки нижнего меню (ReplyKeyboard)
+    action = _reply_button_action(text, lang)
+    if action == "control":
+        await _show(None, message, await cards.main_menu_text(ha, lang), keyboards.main_menu())
+        return
+    if action == "states":
+        await _send_state_summary(message, ha, lang, query="")
+        return
+    if action == "rooms":
+        await _send_rooms_overview(message, ha, lang, query="")
+        return
+    if action == "macros":
+        items = macros.load(cfg.macros_file)
+        await _show(None, message, macros.macros_text(items), keyboards.macros_kb(items))
+        return
+    if action == "help":
+        await _send_help(message, lang)
+        return
+    if action == "status":
+        body = await cards.tech_text(ha, cfg, time.monotonic() - START_TIME, lang=lang)
+        await _show(None, message, body, keyboards.tech_kb())
+        return
+
     if text and not text.startswith("/"):
-        handled = await _handle_natural_language(message, text, ha, role)
+        handled = await _handle_natural_language(message, text, ha, role, lang)
         if handled:
             return
-    await _home_or_error(message, ha)
+    await _home_or_error(message, ha, lang)
 
 
 async def _handle_natural_language(
@@ -291,6 +407,7 @@ async def _handle_natural_language(
     text: str,
     ha: HomeAssistantClient,
     role: str,
+    lang: str = "ru",
 ) -> bool:
     """Попробовать выполнить команду, набранную словами. True — обработано."""
     parsed = nlp.parse(text)
@@ -300,16 +417,17 @@ async def _handle_natural_language(
     intent = parsed.get("intent")
     if intent == "status":
         await message.answer(
-            await cards.main_menu_text(ha), reply_markup=keyboards.main_menu()
+            await cards.main_menu_text(ha, lang), reply_markup=keyboards.main_menu()
         )
         return True
 
     if role != "admin":
-        await message.answer("🚫 <b>Только просмотр</b>\n\nУправление недоступно для вашей роли.")
+        await message.answer(i18n.t("error.viewer", lang))
         return True
 
     states = await ha.states()
-    matches = nlp.resolve(states, parsed)
+    aliases_map = await aliases.get_aliases(ha)
+    matches = nlp.resolve(states, parsed, aliases=aliases_map)
     if not matches:
         await message.answer(
             f"🤔 Не нашёл устройств под запрос: «{esc(short(text, 60))}»\n\n"
@@ -841,14 +959,20 @@ def _require_admin(role: str, message: Message, lang: str) -> bool:
 
 @commands_router.message(Command("help"), PRIVATE_CHAT)
 async def cmd_help(message: Message, lang: str = "ru") -> None:
-    keys = [
-        "help.start", "help.search", "help.status", "help.on", "help.off", "help.toggle",
-        "help.set", "help.state", "help.room", "help.scene", "help.timer", "help.timers",
-        "help.alloff", "help.testnotify", "help.lang",
-    ]
-    lines = [i18n.t("help.title", lang)]
-    lines += [f"• {i18n.t(k, lang)}" for k in keys]
-    await message.answer("\n".join(lines))
+    await _send_help(message, lang)
+
+
+@commands_router.message(Command("menu"), PRIVATE_CHAT)
+async def cmd_menu(message: Message, ha: HomeAssistantClient, lang: str = "ru") -> None:
+    """Inline-меню в сообщении + нижнее быстрое меню."""
+    await _home_or_error(message, ha, lang)
+    await _attach_reply_kb(message, lang)
+
+
+@commands_router.message(Command("hide"), PRIVATE_CHAT)
+async def cmd_hide(message: Message, lang: str = "ru") -> None:
+    """Скрыть нижнее меню кнопок."""
+    await message.answer(i18n.t("btn.hidden", lang), reply_markup=ReplyKeyboardRemove())
 
 
 @commands_router.message(Command("lang"), PRIVATE_CHAT)
@@ -878,7 +1002,8 @@ async def cmd_switch(
         await message.answer(i18n.t("help.notfound", lang, query="—"))
         return
     states = await ha.states()
-    matches = commands.match_entities(states, query)
+    aliases_map = await aliases.get_aliases(ha)
+    matches = commands.match_entities(states, query, aliases=aliases_map)
     if not matches:
         await message.answer(i18n.t("help.notfound", lang, query=query))
         return

@@ -6,12 +6,21 @@
 
 from __future__ import annotations
 
+from .aliases import match_alias
 from .icons import icon
 from .widgets import dot, esc, fmt_num, short
 
 
-def match_entities(states: list[dict], query: str, domains: tuple[str, ...] | None = None) -> list[dict]:
-    """Найти сущности по подстроке имени (или entity_id)."""
+def match_entities(
+    states: list[dict],
+    query: str,
+    domains: tuple[str, ...] | None = None,
+    aliases: dict[str, list[str]] | None = None,
+) -> list[dict]:
+    """Найти сущности по имени, entity_id или псевдониму.
+
+    Приоритет: точный псевдоним → точное имя → подстрока имени → подстрока псевдонима.
+    """
     q = query.strip().lower()
     candidates = [
         s for s in states
@@ -19,6 +28,15 @@ def match_entities(states: list[dict], query: str, domains: tuple[str, ...] | No
     ]
     if not q:
         return candidates
+    by_id = {str(s.get("entity_id")): s for s in candidates}
+
+    a_exact: list[dict] = []
+    a_partial: list[dict] = []
+    if aliases:
+        exact_ids, partial_ids = match_alias(aliases, q)
+        a_exact = [by_id[e] for e in exact_ids if e in by_id]
+        a_partial = [by_id[e] for e in partial_ids if e in by_id]
+
     exact: list[dict] = []
     partial: list[dict] = []
     for s in candidates:
@@ -29,7 +47,14 @@ def match_entities(states: list[dict], query: str, domains: tuple[str, ...] | No
             exact.append(s)
         elif q in name or q in eid:
             partial.append(s)
-    return exact or partial
+
+    if a_exact:
+        return a_exact
+    if exact:
+        return exact
+    if partial:
+        return partial
+    return a_partial
 
 
 def entity_label(state: dict) -> str:

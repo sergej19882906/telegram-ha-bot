@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import math
 
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    ReplyKeyboardMarkup,
+)
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from . import callbacks as cbx
 from .alerts import presets_for
+from .i18n import t as _t
 from .icons import icon
 from .sections import PAGE_SIZE, SECTION_ORDER, SECTION_TITLES
 from .widgets import dot, fmt_num, short
@@ -43,6 +49,28 @@ def main_menu() -> InlineKeyboardMarkup:
     # 16 разделов по 2 в ряд + 6 кнопок-действий по 2 в ряд
     b.adjust(*([2] * 11))
     return b.as_markup()
+
+
+def main_reply_kb(lang: str = "ru") -> ReplyKeyboardMarkup:
+    """Нижнее постоянное меню (ReplyKeyboard) — быстрые кнопки внизу чата."""
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [
+                KeyboardButton(text=_t("btn.control", lang)),
+                KeyboardButton(text=_t("btn.states", lang)),
+            ],
+            [
+                KeyboardButton(text=_t("btn.rooms", lang)),
+                KeyboardButton(text=_t("btn.macros", lang)),
+            ],
+            [
+                KeyboardButton(text=_t("btn.help", lang)),
+                KeyboardButton(text=_t("btn.status", lang)),
+            ],
+        ],
+        resize_keyboard=True,
+        input_field_placeholder=_t("btn.placeholder", lang),
+    )
 
 
 def section_kb(section: str, states: list[dict], page: int) -> InlineKeyboardMarkup:

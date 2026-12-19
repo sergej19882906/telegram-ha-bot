@@ -27,6 +27,7 @@ telegram-ha-bot/
 │   ├── nlp.py               # разбор команд на естественном языке
 │   ├── calendar.py          # календарь Home Assistant
 │   ├── rooms.py             # комнаты из area_registry
+│   ├── aliases.py           # псевдонимы устройств из реестра HA
 │   ├── notify.py            # HTTP-приёмник /notify и сторож уведомлений
 │   ├── i18n.py              # строки интерфейса ru/en
 │   ├── text.py              # разбивка длинных сообщений под лимит Telegram
@@ -34,7 +35,7 @@ telegram-ha-bot/
 │   └── widgets.py           # бары, точки, форматирование, спарклайны
 ├── launcher.py              # точка входа для PyInstaller
 ├── healthcheck.py           # проверка живости (Docker HEALTHCHECK)
-├── scripts/                 # install/start/stop/status/uninstall (sh и bat) + systemd-юнит
+├── scripts/                 # install/start/stop/status/deploy/uninstall (sh и bat) + systemd-юнит
 ├── tests/                   # автотесты без сети и токенов
 │   ├── test_render.py       # тексты и клавиатуры
 │   ├── test_storage.py      # сохранение состояния
@@ -42,6 +43,10 @@ telegram-ha-bot/
 │   ├── test_features.py     # пороги, таймеры, энергия, журнал
 │   ├── test_advanced.py     # cron, NLP, роли, макросы, присутствие, календарь
 │   ├── test_v15.py          # разбивка текста, i18n, комнаты, /notify, retry
+│   ├── test_rooms.py        # комнаты: WebSocket, REST, диагностика
+│   ├── test_presence_notify.py # переключатель уведомлений о присутствии
+│   ├── test_aliases.py      # псевдонимы устройств и нижнее меню
+│   ├── test_scripts.py      # эксплуатационные скрипты и healthcheck
 │   └── smoke_dispatcher.py  # сборка диспетчера
 ├── .github/workflows/
 │   ├── tests.yml            # CI: ruff, mypy, тесты (Python 3.12 и 3.13)

@@ -38,7 +38,7 @@ def area_icon(name: str) -> str:
     return "🏠"
 
 
-async def _fetch_registries(ha: HomeAssistantClient) -> tuple[list, list, list, str]:
+async def fetch_registries(ha: HomeAssistantClient) -> tuple[list, list, list, str]:
     """Получить реестры зон, устройств и сущностей.
 
     Сначала пробуем WebSocket API (работает во всех версиях HA), затем —
@@ -79,7 +79,7 @@ async def _fetch_registries(ha: HomeAssistantClient) -> tuple[list, list, list, 
 
 async def fetch_areas(ha: HomeAssistantClient) -> dict[str, dict[str, Any]]:
     """Карта комнат: area_id → {name, entities}."""
-    areas, devices, entities, _error = await _fetch_registries(ha)
+    areas, devices, entities, error = await fetch_registries(ha)
     return _build_areas(areas, devices, entities)
 
 
@@ -127,7 +127,7 @@ def _build_areas(
 
 async def load_rooms(ha: HomeAssistantClient) -> tuple[list[dict[str, Any]], str]:
     """Список комнат и текст ошибки (пустой, если всё в порядке)."""
-    areas, devices, entities, error = await _fetch_registries(ha)
+    areas, devices, entities, error = await fetch_registries(ha)
     if error:
         return [], error
     mapping = _build_areas(areas, devices, entities)

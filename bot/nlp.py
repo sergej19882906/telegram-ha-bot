@@ -14,6 +14,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .aliases import match_alias, stem
+
 DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
     "light": ("свет", "света", "лампа", "лампу", "лампочка", "люстра", "светильник", "торшер"),
     "switch": ("розетка", "розетку", "розетки", "выключатель", "пробка", "чайник", "кофемашина"),
@@ -118,10 +120,32 @@ def _query_part(text: str, command_words: tuple[str, ...]) -> str | None:
     return rest or None
 
 
-def resolve(states: list[dict], parsed: dict[str, Any]) -> list[dict]:
-    """Найти сущности под команду."""
+def resolve(
+    states: list[dict],
+    parsed: dict[str, Any],
+    aliases: dict[str, list[str]] | None = None,
+) -> list[dict]:
+    """Найти сущности под команду (точный псевдоним имеет высший приоритет)."""
     domain = parsed.get("domain")
     query = (parsed.get("query") or "").strip()
+    q_lower = query.lower()
+
+    # точный псевдоним — высший приоритет, даже если домен угадан неверно
+    if aliases and q_lower:
+        by_id = {str(s.get("entity_id")): s for s in states}
+        a_exact, a_partial = match_alias(aliases, q_lower)
+        if a_exact:
+            picked = [by_id[e] for e in a_exact if e in by_id]
+            if picked:
+                return picked
+        # псевдоним по корню слова: «включи кухню» → «кухня»
+        if a_partial:
+            picked = [by_id[e] for e in a_partial if e in by_id]
+            if domain:
+                picked = [s for s in picked if str(s.get("entity_id")).startswith(domain + ".")]
+            if picked:
+                return picked
+
     candidates = [
         s for s in states
         if domain and str(s.get("entity_id", "")).startswith(domain + ".")
@@ -136,9 +160,15 @@ def resolve(states: list[dict], parsed: dict[str, Any]) -> list[dict]:
         attrs = s.get("attributes") or {}
         name = str(attrs.get("friendly_name") or s.get("entity_id", "")).lower()
         eid = str(s.get("entity_id", "")).lower()
+        alias_list = [a.lower() for a in (aliases or {}).get(str(s.get("entity_id")), [])]
         score = sum(1 for w in words if w in name)
         if score == 0:
             score = sum(1 for w in words if w in eid) // 2
+        for a in alias_list:
+            if any(w in a for w in words):
+                score += 5
+            elif any(stem(w) and stem(w) in stem(a) for w in words):
+                score += 3
         if score:
             scored.append((score, s))
     if not scored:
