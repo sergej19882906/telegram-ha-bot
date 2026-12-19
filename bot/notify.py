@@ -31,6 +31,9 @@ from .i18n import t
 
 log = logging.getLogger(__name__)
 
+# Максимальный размер тела запроса (редактор конфигов не требует больше)
+MAX_BODY_SIZE = 256 * 1024
+
 
 class NotifyServer:
     """Небольшой HTTP-сервер для приёма уведомлений из HA."""
@@ -58,7 +61,7 @@ class NotifyServer:
         self._roundtrip: dict[str, Any] = {}
 
     async def start(self) -> None:
-        app = web.Application()
+        app = web.Application(client_max_size=MAX_BODY_SIZE)
         app.router.add_post("/notify", self._handle_notify)
         app.router.add_get("/health", self._handle_health)
         if self.extra_setup is not None:

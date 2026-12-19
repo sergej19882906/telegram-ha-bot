@@ -151,6 +151,11 @@ const I18N = {
     "noRooms":"Комнат пока нет","noMacros":"Сценарии не заданы","noSchedules":"Задач нет",
     "steps":"Шаги","cron":"Расписание","nextRun":"Ближайший запуск",
     "readOnly":"Роль: только просмотр","adminOnly":"Только для администратора",
+    "editFile":"Редактировать файл","editorTitle":"Редактор конфигурации",
+    "editorHint":"JSON проверяется перед сохранением: некорректный файл не записывается. Изменения применяются сразу — перезапуск не нужен.",
+    "validate":"Проверить","save":"Сохранить","rollback":"Откатить","saved":"Сохранено",
+    "rolledBack":"Откачено","deleted":"Удалено","confirmDelete":"Удалить запись?",
+    "jsonError":"Некорректный JSON","valid":"Всё верно, изменения:","invalid":"Ошибки конфигурации:",
   },
   en: {
     "login.title":"Sign in to the panel",
@@ -177,6 +182,10 @@ const I18N = {
     "noRooms":"No rooms yet","noMacros":"No scenes yet","noSchedules":"No tasks",
     "steps":"Steps","cron":"Schedule","nextRun":"Next run",
     "readOnly":"Role: view only","adminOnly":"Administrators only",
+    "editFile":"Edit file","editorTitle":"Config editor","editorHint":"JSON is validated before saving; an invalid file is never written. Changes apply immediately — no restart needed.",
+    "validate":"Check","save":"Save","rollback":"Rollback","saved":"Saved","rolledBack":"Rolled back",
+    "deleted":"Deleted","confirmDelete":"Delete this entry?","jsonError":"Invalid JSON",
+    "valid":"Valid, changes:","invalid":"Invalid config:",
   }
 };
 let LANG = localStorage.getItem("panel_lang") || "ru";
@@ -375,12 +384,17 @@ async function viewLogbook(v) {
 
 async function viewMacros(v) {
   const d = await api("/api/macros");
-  const rows = (d.macros || []).map((m) =>
+  const rows = (d.macros || []).map((m, i) =>
     `<div class="row"><span class="ic">${esc(m.icon)}</span>
       <div class="nm"><b>${esc(m.name)}</b><span>${esc(m.steps.join(" · "))}</span></div>
       ${d.can_run ? `<button class="btn primary" onclick="runMacro(${m.index})">${esc(t("run"))}</button>` : ""}
+      ${d.can_run ? `<button class="btn" onclick="deleteConfigItem('macros', ${i})">🗑</button>` : ""}
     </div>`).join("");
-  v.innerHTML = rows || `<div class="card muted">${esc(t("noMacros"))}</div>`;
+  v.innerHTML = `
+    <div class="toolbar">
+      <button class="btn" onclick="openEditor('macros')">📝 ${esc(t("editFile"))}</button>
+    </div>
+    ${rows || `<div class="card muted">${esc(t("noMacros"))}</div>`}`;
 }
 
 async function runMacro(index) {
@@ -392,11 +406,17 @@ async function runMacro(index) {
 
 async function viewSchedules(v) {
   const d = await api("/api/schedules");
-  const rows = (d.schedules || []).map((s) =>
+  const rows = (d.schedules || []).map((s, i) =>
     `<div class="row"><span class="ic">${esc(s.icon)}</span>
       <div class="nm"><b>${esc(s.name)}</b><span>${esc(s.description)} · <code>${esc(s.cron)}</code></span></div>
-      <span class="badge">${esc(t("nextRun"))}: ${esc(s.next_run || "—")}</span></div>`).join("");
-  v.innerHTML = rows || `<div class="card muted">${esc(t("noSchedules"))}</div>`;
+      <span class="badge">${esc(t("nextRun"))}: ${esc(s.next_run || "—")}</span>
+      <button class="btn" onclick="deleteConfigItem('schedules', ${i})">🗑</button>
+    </div>`).join("");
+  v.innerHTML = `
+    <div class="toolbar">
+      <button class="btn" onclick="openEditor('schedules')">📝 ${esc(t("editFile"))}</button>
+    </div>
+    ${rows || `<div class="card muted">${esc(t("noSchedules"))}</div>`}`;
 }
 
 async function viewThresholds(v) {
@@ -407,10 +427,94 @@ async function viewThresholds(v) {
     if (th.below != null) parts.push(`${t("below")} ${th.below}`);
     return `<div class="row"><span class="ic">⚠️</span>
       <div class="nm"><b>${esc(th.entity_id)}</b><span>${esc(parts.join(", ") || "—")}</span></div>
-      ${d.can_edit ? `<button class="btn danger" onclick="dropThreshold('${encodeURIComponent(th.entity_id)}')">${esc(t("removeThreshold"))}</button>` : ""}
+      ${d.can_edit ? `<button class="btn danger" onclick="deleteConfigItem('alerts', '${encodeURIComponent(th.entity_id)}')">🗑</button>` : ""}
     </div>`;
   }).join("");
-  v.innerHTML = rows || `<div class="card muted">${esc(t("noThreshold"))}</div>`;
+  v.innerHTML = `
+    <div class="toolbar">
+      <button class="btn" onclick="openEditor('alerts')">📝 ${esc(t("editFile"))}</button>
+    </div>
+    ${rows || `<div class="card muted">${esc(t("noThreshold"))}</div>`}`;
+}
+
+/* ───────── редактор конфигов ───────── */
+let EDIT_KIND = "";
+
+async function openEditor(kind) {
+  const d = await api(`/api/config/${kind}`);
+  EDIT_KIND = kind;
+  const pretty = JSON.stringify(d.data ?? {}, null, 2);
+  $("modal-box").innerHTML = `
+    <h3>📝 ${esc(t("editorTitle"))}</h3>
+    <div class="muted" style="margin-bottom:10px">${esc(t("editorHint"))}</div>
+    <textarea id="cfg-text" style="width:100%;min-height:260px;background:var(--panel2);
+      color:var(--text);border:1px solid var(--line);border-radius:10px;padding:12px;
+      font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace">${esc(pretty)}</textarea>
+    <div id="cfg-msg" class="muted" style="margin-top:10px;white-space:pre-wrap"></div>
+    <div class="acts">
+      <button class="btn" onclick="previewConfig()">🔍 ${esc(t("validate"))}</button>
+      <button class="btn primary" onclick="saveConfig()">💾 ${esc(t("save"))}</button>
+      ${d.has_backup ? `<button class="btn danger" onclick="rollbackConfig()">↩ ${esc(t("rollback"))}</button>` : ""}
+      <button class="btn" onclick="closeModal()">${esc(t("cancel"))}</button>
+    </div>`;
+  $("modal").classList.remove("hidden");
+}
+
+function editorData() {
+  const raw = $("cfg-text").value;
+  try {
+    return JSON.parse(raw);
+  } catch (e) {
+    $("cfg-msg").textContent = t("jsonError") + ": " + e.message;
+    return null;
+  }
+}
+
+async function previewConfig() {
+  const data = editorData();
+  if (data === null) return;
+  try {
+    const d = await api(`/api/config/${EDIT_KIND}/preview`, {method: "POST", body: {data}});
+    const msg = $("cfg-msg");
+    if (d.valid) {
+      msg.innerHTML = `<span style="color:var(--ok)">✓ ${esc(t("valid"))}</span>` +
+        (d.changes && d.changes.length ? "\n" + esc(d.changes.join("\n")) : "");
+    } else {
+      msg.innerHTML = `<span style="color:var(--err)">✗ ${esc(t("invalid"))}</span>\n` +
+        esc((d.errors || []).join("\n"));
+    }
+  } catch (e) { $("cfg-msg").textContent = e.message; }
+}
+
+async function saveConfig() {
+  const data = editorData();
+  if (data === null) return;
+  try {
+    await api(`/api/config/${EDIT_KIND}`, {method: "PUT", body: {data}});
+    toast(t("saved"));
+    closeModal();
+    render();
+  } catch (e) {
+    $("cfg-msg").innerHTML = `<span style="color:var(--err)">✗ ${esc(e.message)}</span>`;
+  }
+}
+
+async function rollbackConfig() {
+  try {
+    await api(`/api/config/${EDIT_KIND}/rollback`, {method: "POST", body: {}});
+    toast(t("rolledBack"));
+    closeModal();
+    render();
+  } catch (e) { toast("Ошибка: " + e.message); }
+}
+
+async function deleteConfigItem(kind, item) {
+  if (!confirm(t("confirmDelete"))) return;
+  try {
+    await api(`/api/config/${kind}/${encodeURIComponent(item)}`, {method: "DELETE"});
+    toast(t("deleted"));
+    render();
+  } catch (e) { toast("Ошибка: " + e.message); }
 }
 
 async function dropThreshold(eid) {

@@ -78,11 +78,16 @@ class FakeHA:
 
 
 def make_panel():
+    tmp = Path(tempfile.gettempdir()) / "ha-panel-test"
+    tmp.mkdir(parents=True, exist_ok=True)
     cfg = Config(
         bot_token="t", ha_base_url="http://ha", ha_token="h",
         allowed_user_ids=frozenset({1}),
         panel_token="admin-token",
         panel_read_token="read-token",
+        macros_file=str(tmp / "macros.json"),
+        schedules_file=str(tmp / "schedules.json"),
+        alerts_file=str(tmp / "alerts.json"),
     )
     store = StateStore(str(Path(tempfile.gettempdir()) / "ha-panel-test-state.json"))
     store.load()
@@ -226,6 +231,61 @@ async def run() -> None:
         check("ha_token" not in str(st), "токен HA не отдаётся")
         check("bot_version" in st, "версия бота")
 
+        # ── редактор конфигов ──
+        resp = await client.get("/api/config/macros")
+        check(resp.status == 200, f"чтение конфига: {resp.status}")
+        cfg = await resp.json()
+        check("data" in cfg and "can_edit" in cfg, f"структура конфига: {list(cfg)}")
+        check(cfg["can_edit"] is True, "админ может редактировать")
+
+        resp = await client.get("/api/config/unknown")
+        check(resp.status == 400, f"неизвестный раздел — 400: {resp.status}")
+
+        new_macros = {"macros": [{"name": "Тест", "icon": "⭐",
+                                  "steps": [{"domain": "light", "service": "turn_off"}]}]}
+        resp = await client.post("/api/config/macros/preview", json={"data": new_macros},
+                                 headers={"X-Panel-Request": "1"})
+        check(resp.status == 200, f"предпросмотр: {resp.status}")
+        prev = await resp.json()
+        check(prev["valid"] is True, "предпросмотр: конфиг валиден")
+        check(isinstance(prev["changes"], list), "предпросмотр: список изменений")
+
+        resp = await client.post("/api/config/macros/preview",
+                                 json={"data": {"macros": [{"name": "", "steps": []}]}},
+                                 headers={"X-Panel-Request": "1"})
+        prev = await resp.json()
+        check(prev["valid"] is False and prev["errors"], "предпросмотр ловит ошибки")
+
+        resp = await client.put("/api/config/macros", json={"data": new_macros},
+                                headers={"X-Panel-Request": "1"})
+        check(resp.status == 200, f"сохранение: {resp.status}")
+        resp = await client.get("/api/config/macros")
+        cfg = await resp.json()
+        check(cfg["data"]["macros"][0]["name"] == "Тест", "конфиг сохранён")
+
+        resp = await client.put("/api/config/macros", json={"data": {"macros": [{"name": "", "steps": []}]}},
+                                headers={"X-Panel-Request": "1"})
+        check(resp.status == 400, f"невалидный конфиг не пишется — 400: {resp.status}")
+        resp = await client.get("/api/config/macros")
+        cfg = await resp.json()
+        check(cfg["data"]["macros"][0]["name"] == "Тест", "файл не изменился после отказа")
+
+        resp = await client.put("/api/config/macros", json={"data": new_macros})
+        check(resp.status == 400, f"сохранение без CSRF — 400: {resp.status}")
+
+        resp = await client.delete("/api/config/macros/0", headers={"X-Panel-Request": "1"})
+        check(resp.status == 200, f"удаление записи: {resp.status}")
+        resp = await client.get("/api/config/macros")
+        cfg = await resp.json()
+        check(not cfg["data"]["macros"], "запись удалена")
+
+        resp = await client.post("/api/config/macros/rollback", json={},
+                                 headers={"X-Panel-Request": "1"})
+        check(resp.status == 200, f"откат: {resp.status}")
+        resp = await client.get("/api/config/macros")
+        cfg = await resp.json()
+        check(cfg["data"]["macros"], "откат вернул запись")
+
         # ── статика панели ──
         resp = await client.get("/panel")
         check(resp.status == 200, f"панель отдаётся: {resp.status}")
@@ -260,6 +320,12 @@ async def run() -> None:
         check(not ha2.calls, "сервис не вызван")
         macros_viewer = await (await client.get("/api/macros")).json()
         check(macros_viewer["can_run"] is False, "наблюдатель не запускает сценарии")
+        resp = await client.get("/api/config/macros")
+        cfg = await resp.json()
+        check(cfg["can_edit"] is False, "наблюдатель не редактирует конфиги")
+        resp = await client.put("/api/config/macros", json={"data": {"macros": []}},
+                                headers={"X-Panel-Request": "1"})
+        check(resp.status == 403, f"наблюдатель: правка запрещена — 403: {resp.status}")
 
     # ── без входа API недоступно ──
     panel3, _ha3, _s3 = make_panel()

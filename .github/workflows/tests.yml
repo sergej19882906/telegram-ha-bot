@@ -75,5 +75,8 @@ jobs:
       - name: Panel integration tests
         run: python -X utf8 tests/test_panel_integration.py
 
+      - name: Config editor tests
+        run: python -X utf8 tests/test_config_editor.py
+
       - name: Smoke dispatcher build
         run: python -X utf8 tests/smoke_dispatcher.py

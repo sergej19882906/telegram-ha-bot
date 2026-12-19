@@ -25,6 +25,7 @@ from aiohttp import web
 
 from . import __version__, actions, alerts, cards, energy, logbook, macros, presence, rooms, schedules
 from .config import Config
+from .config_editor import ConfigEditor, ConfigError
 from .ha import HomeAssistantClient
 from .storage import StateStore
 
@@ -66,6 +67,26 @@ class Session:
         return time.time() > self.expires
 
 
+class RateLimiter:
+    """Простой лимитер: N обращений в окне на одного клиента."""
+
+    def __init__(self, limit: int = 120, window: float = 60.0) -> None:
+        self.limit = limit
+        self.window = window
+        self._hits: dict[str, tuple[int, float]] = {}
+
+    def allow(self, key: str) -> bool:
+        now = time.monotonic()
+        count, started = self._hits.get(key, (0, now))
+        if now - started > self.window:
+            count, started = 0, now
+        count += 1
+        self._hits[key] = (count, started)
+        if len(self._hits) > 512:
+            self._hits = {k: v for k, v in self._hits.items() if now - v[1] < self.window}
+        return count <= self.limit
+
+
 class Panel:
     """Состояние и обработчики веб-панели."""
 
@@ -74,6 +95,12 @@ class Panel:
         self.ha = ha
         self.store = store
         self.sessions: dict[str, Session] = {}
+        self.limiter = RateLimiter()
+        self.editor = ConfigEditor({
+            "macros": cfg.macros_file,
+            "schedules": cfg.schedules_file,
+            "alerts": cfg.alerts_file,
+        })
 
     # ─────────────────────────── авторизация ───────────────────────────
 
@@ -99,6 +126,9 @@ class Panel:
         return session
 
     def _require(self, request: web.Request) -> tuple[Session | None, web.Response | None]:
+        client = request.remote or "?"
+        if not self.limiter.allow(client):
+            return None, web.json_response({"error": "too many requests"}, status=429)
         session = self._session(request)
         if session is None:
             return None, web.json_response({"error": "unauthorized"}, status=401)
@@ -524,6 +554,110 @@ class Panel:
             },
         })
 
+    # ─────────────────────── редактор конфигов ───────────────────────
+
+    async def handle_config_get(self, request: web.Request) -> web.Response:
+        session, error = self._require(request)
+        if error is not None or session is None:
+            return error or web.json_response({"error": "unauthorized"}, status=401)
+        kind = request.match_info.get("kind", "")
+        try:
+            data = self.editor.read(kind)
+        except ConfigError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        return web.json_response({
+            "kind": kind,
+            "data": data,
+            "raw": self.editor.read_raw(kind),
+            "has_backup": self.editor.has_backup(kind),
+            "can_edit": session.role == "admin",
+        })
+
+    async def _config_payload(self, request: web.Request) -> Any:
+        try:
+            payload = await request.json()
+        except Exception:
+            return None
+        if not isinstance(payload, dict):
+            return None
+        return payload.get("data")
+
+    async def handle_config_preview(self, request: web.Request) -> web.Response:
+        session, error = self._require(request)
+        if error is not None or session is None:
+            return error or web.json_response({"error": "unauthorized"}, status=401)
+        kind = request.match_info.get("kind", "")
+        data = await self._config_payload(request)
+        if data is None:
+            return web.json_response({"error": "invalid json"}, status=400)
+        try:
+            return web.json_response(self.editor.preview(kind, data))
+        except ConfigError as e:
+            return web.json_response({"error": str(e)}, status=400)
+
+    async def handle_config_save(self, request: web.Request) -> web.Response:
+        session, error = self._require_admin(request)
+        if error is not None:
+            return error
+        if not self._csrf_ok(request):
+            return web.json_response({"error": "missing X-Panel-Request header"}, status=400)
+        kind = request.match_info.get("kind", "")
+        data = await self._config_payload(request)
+        if data is None:
+            return web.json_response({"error": "invalid json"}, status=400)
+        try:
+            result = self.editor.save(kind, data)
+        except ConfigError as e:
+            return web.json_response({"error": str(e), "saved": False}, status=400)
+        return web.json_response(result)
+
+    async def handle_config_rollback(self, request: web.Request) -> web.Response:
+        session, error = self._require_admin(request)
+        if error is not None:
+            return error
+        if not self._csrf_ok(request):
+            return web.json_response({"error": "missing X-Panel-Request header"}, status=400)
+        kind = request.match_info.get("kind", "")
+        try:
+            return web.json_response(self.editor.rollback(kind))
+        except ConfigError as e:
+            return web.json_response({"error": str(e)}, status=400)
+
+    async def handle_config_delete(self, request: web.Request) -> web.Response:
+        session, error = self._require_admin(request)
+        if error is not None:
+            return error
+        if not self._csrf_ok(request):
+            return web.json_response({"error": "missing X-Panel-Request header"}, status=400)
+        kind = request.match_info.get("kind", "")
+        item = request.match_info.get("item", "")
+        try:
+            current = self.editor.read(kind)
+        except ConfigError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        if kind == "alerts":
+            if item not in current:
+                return web.json_response({"error": "not found"}, status=404)
+            current.pop(item)
+        else:
+            key = "macros" if kind == "macros" else "schedules"
+            items = current.get(key)
+            if not isinstance(items, list):
+                return web.json_response({"error": "not found"}, status=404)
+            try:
+                index = int(item)
+            except ValueError:
+                return web.json_response({"error": "not found"}, status=404)
+            if index < 0 or index >= len(items):
+                return web.json_response({"error": "not found"}, status=404)
+            items.pop(index)
+            current[key] = items
+        try:
+            result = self.editor.save(kind, current)
+        except ConfigError as e:
+            return web.json_response({"error": str(e), "saved": False}, status=400)
+        return web.json_response(result)
+
     async def handle_index(self, request: web.Request) -> web.Response:
         """Статика панели."""
         path = ui_file()
@@ -554,6 +688,11 @@ class Panel:
         app.router.add_get("/api/thresholds", self.handle_thresholds)
         app.router.add_post("/api/thresholds", self.handle_threshold_set)
         app.router.add_get("/api/settings", self.handle_settings)
+        app.router.add_get("/api/config/{kind}", self.handle_config_get)
+        app.router.add_post("/api/config/{kind}/preview", self.handle_config_preview)
+        app.router.add_put("/api/config/{kind}", self.handle_config_save)
+        app.router.add_post("/api/config/{kind}/rollback", self.handle_config_rollback)
+        app.router.add_delete("/api/config/{kind}/{item}", self.handle_config_delete)
         app.router.add_get("/panel", self.handle_index)
         app.router.add_get("/panel/", self.handle_index)
 
