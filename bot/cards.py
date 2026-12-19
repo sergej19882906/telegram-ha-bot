@@ -14,84 +14,19 @@ from .icons import DOMAIN_ICON, icon
 from .sections import PAGE_SIZE, SECTION_TITLES
 from .widgets import bar, dot, esc, fmt_num, fmt_uptime, short, sparkline
 
-STATE_LABELS: dict[str, str] = {
-    "on": "вкл", "off": "выкл",
-    "unavailable": "недоступно", "unknown": "неизвестно",
-    "open": "открыто", "closed": "закрыто",
-    "opening": "открывается…", "closing": "закрывается…",
-    "locked": "заперто", "unlocked": "открыто",
-    "locking": "запирается…", "unlocking": "открывается…",
-    "heating": "обогрев", "cooling": "охлаждение", "drying": "сушка",
-    "idle": "ожидание", "auto": "авто", "fan_only": "вентиляция",
-    "heat_cool": "обогрев/охлаждение", "fan": "вентиляция",
-    "playing": "играет", "paused": "пауза", "standby": "спит",
-    "buffering": "буферизация",
-    "cleaning": "убирает", "docked": "на базе", "returning": "возвращается",
-    "error": "ошибка",
-    "armed_away": "охрана: вне дома", "armed_home": "охрана: дома",
-    "armed_night": "охрана: ночь", "armed_vacation": "охрана: отпуск",
-    "armed_custom_bypass": "охрана (частично)", "disarmed": "снята",
-    "triggered": "ТРЕВОГА", "arming": "становится на охрану…",
-    "disarming": "снимается…",
-}
 
-BINARY_LABELS: dict[str, tuple[str, str]] = {
-    "door": ("🚪 Открыта", "🚪 Закрыта"),
-    "garage_door": ("🚗 Открыты", "🚗 Закрыты"),
-    "window": ("🪟 Открыто", "🪟 Закрыто"),
-    "opening": ("🚪 Открыто", "🚪 Закрыто"),
-    "motion": ("🏃 Есть движение", "Нет движения"),
-    "occupancy": ("🚶 Кто-то присутствует", "Никого нет"),
-    "presence": ("👀 Кто-то дома", "Дома никого"),
-    "moving": ("🏃 Движется", "Стоит"),
-    "smoke": ("🚨 ДЫМ!", "Дымa нет"),
-    "gas": ("☠️ УТЕЧКА ГАЗА!", "Газа нет"),
-    "carbon_monoxide": ("☠️ УГАРНЫЙ ГАЗ!", "CO в норме"),
-    "moisture": ("💧 Протечка!", "Сухо"),
-    "safety": ("⚠️ Опасность!", "Безопасно"),
-    "sound": ("🔊 Шум", "Тихо"),
-    "vibration": ("📳 Вибрация", "Спокойно"),
-    "connectivity": ("📶 На связи", "📶 Нет связи"),
-    "plug": ("🔌 Включён в розетку", "Отключён"),
-    "battery": ("🔋 Заряд низкий", "🔋 Заряд в норме"),
-    "cold": ("🥶 Переохлаждение", "Температура в норме"),
-    "heat": ("🥵 Перегрев", "Температура в норме"),
-    "tamper": ("🔧 Попытка вскрытия!", "Корпус цел"),
-    "running": ("▶️ Работает", "⏹ Остановлено"),
-    "update": ("⬆️ Есть обновление", "✅ Актуальная версия"),
-    "lock": ("🔓 Открыт", "🔒 Заперт"),
-}
-BINARY_DEFAULT = ("🟢 Активно", "⚪ Неактивно")
+def label(state_value: str, lang: str = "ru") -> str:
+    """Подпись состояния (с переводом)."""
+    return i18n.t(f"state.{state_value}", lang)
 
-CLIMATE_MODE_LABELS: dict[str, str] = {
-    "off": "⏹ Выключен", "heat": "🔥 Обогрев", "cool": "❄️ Охлаждение",
-    "auto": "🤖 Авто", "dry": "💨 Осушение", "fan_only": "🌬 Вентиляция",
-    "heat_cool": "🔀 Обогрев/охлаждение",
-}
-
-HVAC_ACTION_LABELS: dict[str, str] = {
-    "off": "простой", "idle": "простой", "heating": "обогревает",
-    "cooling": "охлаждает", "drying": "осушает", "fan": "проветривает",
-}
-
-WEATHER_LABELS: dict[str, str] = {
-    "clear-night": "🌙 Ясно", "sunny": "☀️ Ясно", "partlycloudy": "⛅ Переменная облачность",
-    "cloudy": "☁️ Облачно", "fog": "🌫 Туман", "hail": "🌧 Град",
-    "rainy": "🌧 Дождь", "pouring": "🌧 Ливень", "snowy": "❄️ Снег",
-    "snowy-rainy": "🌨 Мокрый снег", "lightning": "⛈ Гроза",
-    "lightning-rainy": "⛈ Гроза с дождём", "windy": "💨 Ветрено",
-    "windy-variant": "💨 Ветрено", "exceptional": "☀️ Ясно",
-}
-
-VACUUM_LABELS: dict[str, str] = {
-    "cleaning": "🟢 Убирает", "docked": "⚪ На базе", "returning": "🏠 Едет на базу",
-    "paused": "⏸ Пауза", "idle": "⚪ Ожидание", "error": "⚠️ Ошибка",
-}
-
-
-def label(state_value: str) -> str:
-    return STATE_LABELS.get(state_value, state_value)
-
+def binary_label(device_class: str | None, active: bool, lang: str = "ru") -> str:
+    """Подпись бинарного датчика по device_class."""
+    suffix = "on" if active else "off"
+    if device_class:
+        key = f"binary.{device_class}.{suffix}"
+        if key in i18n.STRINGS["ru"]:
+            return i18n.t(key, lang)
+    return i18n.t("binary.active" if active else "binary.inactive", lang)
 
 def _num(value: object) -> float | None:
     try:
@@ -99,9 +34,7 @@ def _num(value: object) -> float | None:
     except (TypeError, ValueError):
         return None
 
-
 # ─────────────────────────── Главное меню ───────────────────────────
-
 
 async def main_menu_text(ha: HomeAssistantClient, lang: str = "ru") -> str:
     conf = await ha.config()
@@ -173,15 +106,13 @@ async def main_menu_text(ha: HomeAssistantClient, lang: str = "ru") -> str:
     lines += ["", f"<i>{esc(i18n.t('menu.choose', lang))}</i>"]
     return "\n".join(lines)
 
-
 # ─────────────────────────── Разделы ───────────────────────────
 
-
-def section_text(section: str, states: list[dict], page: int = 1) -> str:
+def section_text(section: str, states: list[dict], page: int = 1, lang: str = "ru") -> str:
     ic, title = SECTION_TITLES.get(section, ("📄", section))
     total = len(states)
     if total == 0:
-        return f"{ic} <b>{esc(title)}</b>\n\n<i>Устройств этого типа пока нет.</i>"
+        return f"{ic} <b>{esc(title)}</b>\n\n<i>{esc(i18n.t('section.empty', lang))}</i>"
     pages = max(1, math.ceil(total / PAGE_SIZE))
     page = min(max(1, page), pages)
     on_cnt = sum(1 for s in states if s.get("state") == "on")
@@ -193,15 +124,14 @@ def section_text(section: str, states: list[dict], page: int = 1) -> str:
     sub += "</i>"
     return f"{ic} <b>{esc(title)}</b>\n{sub}"
 
-
 # ─────────────────────────── Карточка устройства ───────────────────────────
-
 
 def entity_text(
     state: dict,
     history: list[float] | None = None,
     alert_spec: dict | None = None,
     timers_note: str = "",
+    lang: str = "ru",
 ) -> str:
     eid = state.get("entity_id", "")
     domain = eid.split(".", 1)[0]
@@ -212,47 +142,58 @@ def entity_text(
 
     if domain == "light":
         if st == "on":
-            lines.append("🟢 <b>Включен</b>")
+            lines.append(f"🟢 <b>{esc(i18n.t('card.light.on', lang))}</b>")
             raw_b = attrs.get("brightness")
             if raw_b is not None:
                 pct = max(1, min(100, round(int(raw_b) / 255 * 100)))
-                lines.append(f"✨ Яркость: {bar(pct, 0, 100)} <b>{pct}%</b>")
+                lines.append(
+                    f"✨ {esc(i18n.t('card.brightness', lang))}: "
+                    f"{bar(pct, 0, 100)} <b>{pct}%</b>"
+                )
             kelvin = attrs.get("color_temp_kelvin")
             if kelvin:
-                lines.append(f"🎨 Температура: <b>{fmt_num(int(kelvin), ' K')}</b>")
+                lines.append(
+                    f"🎨 {esc(i18n.t('card.temperature', lang))}: <b>{fmt_num(int(kelvin), ' K')}</b>"
+                )
             if attrs.get("effect"):
-                lines.append(f"✨ Эффект: {esc(attrs['effect'])}")
+                lines.append(f"✨ {esc(i18n.t('card.effect', lang))}: {esc(attrs['effect'])}")
         elif st == "off":
-            lines.append("⚪ <b>Выключен</b>")
+            lines.append(f"⚪ <b>{esc(i18n.t('card.light.off', lang))}</b>")
         else:
-            lines.append(f"{dot(st)} <b>{esc(label(st))}</b>")
+            lines.append(f"{dot(st)} <b>{esc(label(st, lang))}</b>")
 
     elif domain in ("switch", "input_boolean"):
         if st == "on":
-            lines.append("🟢 <b>Включено</b>")
+            lines.append(f"🟢 <b>{esc(i18n.t('card.switch.on', lang))}</b>")
         elif st == "off":
-            lines.append("⚪ <b>Выключено</b>")
+            lines.append(f"⚪ <b>{esc(i18n.t('card.switch.off', lang))}</b>")
         else:
-            lines.append(f"{dot(st)} <b>{esc(label(st))}</b>")
+            lines.append(f"{dot(st)} <b>{esc(label(st, lang))}</b>")
 
     elif domain == "climate":
-        lines.append(f"Режим: <b>{esc(CLIMATE_MODE_LABELS.get(st, st))}</b>")
+        mode = i18n.t(f"climate.{st}", lang)
+        if mode == f"climate.{st}":
+            mode = st
+        lines.append(f"{esc(i18n.t('card.climate.mode', lang))}: <b>{esc(mode)}</b>")
         cur = attrs.get("current_temperature")
         if cur is not None:
-            lines.append(f"🌡 Сейчас: <b>{fmt_num(cur, '°')}</b>")
+            lines.append(f"🌡 {esc(i18n.t('card.climate.now', lang))}: <b>{fmt_num(cur, '°')}</b>")
         tgt = attrs.get("temperature")
         if tgt is not None:
-            lines.append(f"🎯 Цель: <b>{fmt_num(tgt, '°')}</b>")
+            lines.append(f"🎯 {esc(i18n.t('card.target', lang))}: <b>{fmt_num(tgt, '°')}</b>")
         hum = attrs.get("current_humidity")
         if hum is not None:
-            lines.append(f"💧 Влажность: <b>{fmt_num(hum, '%')}</b>")
+            lines.append(f"💧 {esc(i18n.t('card.humidity', lang))}: <b>{fmt_num(hum, '%')}</b>")
         act = attrs.get("hvac_action")
         if act:
-            lines.append(f"⚙️ Действие: <i>{esc(HVAC_ACTION_LABELS.get(act, act))}</i>")
+            action = i18n.t(f"hvac.{act}", lang)
+            if action == f"hvac.{act}":
+                action = act
+            lines.append(f"⚙️ {esc(i18n.t('card.action', lang))}: <i>{esc(action)}</i>")
 
     elif domain == "sensor":
         if st in ("unavailable", "unknown"):
-            lines.append(f"{dot(st)} <b>{esc(label(st))}</b>")
+            lines.append(f"{dot(st)} <b>{esc(label(st, lang))}</b>")
         else:
             unit = attrs.get("unit") or ""
             lines.append(f"📈 <b>{esc(st)}{' ' + esc(unit) if unit else ''}</b>")
@@ -263,7 +204,7 @@ def entity_text(
                     em = "🟢" if v >= 50 else "🟠" if v >= 20 else "🔴"
                     lines.append(f"{em} {bar(v, 0, 100)} <b>{fmt_num(v, '%')}</b>")
                     if v <= 15:
-                        lines += ["", "⚠️ <i>Пора заменить батарею</i>"]
+                        lines += ["", f"⚠️ <i>{esc(i18n.t('card.low_battery', lang))}</i>"]
                 elif dc == "humidity":
                     lines.append(f"💧 {bar(v, 0, 100)} <b>{fmt_num(v, '%')}</b>")
                 elif dc == "illuminance":
@@ -271,40 +212,49 @@ def entity_text(
             if history and len(history) >= 2:
                 sp = sparkline(history)
                 if sp:
-                    lines.append(f"📈 24 ч: <code>{sp}</code>")
-                    lines.append(f"<i>мин {fmt_num(min(history))} · макс {fmt_num(max(history))}</i>")
+                    lines.append(f"📈 {esc(i18n.t('card.history', lang))}: <code>{sp}</code>")
+                    lines.append(
+                        f"<i>{esc(i18n.t('card.min_max', lang, min=fmt_num(min(history)), max=fmt_num(max(history))))}</i>"
+                    )
             if alert_spec:
-                lines.append(f"⚠️ <b>Порог:</b> {esc(threshold_text(alert_spec))}")
+                lines.append(f"⚠️ <b>{esc(i18n.t('card.threshold', lang))}:</b> {esc(threshold_text(alert_spec, lang))}")
 
     elif domain == "binary_sensor":
-        pair = BINARY_LABELS.get(attrs.get("device_class"), BINARY_DEFAULT)
+        dc = attrs.get("device_class")
         if st == "on":
-            lines.append(f"🟢 <b>{esc(pair[0])}</b>")
+            lines.append(f"🟢 <b>{esc(binary_label(dc, True, lang))}</b>")
         elif st == "off":
-            lines.append(f"⚪ <b>{esc(pair[1])}</b>")
+            lines.append(f"⚪ <b>{esc(binary_label(dc, False, lang))}</b>")
         else:
-            lines.append(f"{dot(st)} <b>{esc(label(st))}</b>")
+            lines.append(f"{dot(st)} <b>{esc(label(st, lang))}</b>")
 
     elif domain == "cover":
         if st == "open":
-            lines.append("🟢 <b>Открыто</b>")
+            lines.append(f"🟢 <b>{esc(i18n.t('card.cover.open', lang))}</b>")
             pos = attrs.get("current_position")
             if pos is not None:
-                lines.append(f"🪟 Положение: {bar(pos, 0, 100)} <b>{fmt_num(pos, '%')}</b>")
+                lines.append(
+                    f"🪟 {esc(i18n.t('card.position', lang))}: "
+                    f"{bar(pos, 0, 100)} <b>{fmt_num(pos, '%')}</b>"
+                )
         elif st == "closed":
-            lines.append("⚪ <b>Закрыто</b>")
+            lines.append(f"⚪ <b>{esc(i18n.t('card.cover.closed', lang))}</b>")
         elif st in ("opening", "closing"):
-            lines.append(f"🔶 <b>{esc(label(st))}</b>")
+            lines.append(f"🔶 <b>{esc(label(st, lang))}</b>")
         else:
-            lines.append(f"{dot(st)} <b>{esc(label(st))}</b>")
+            lines.append(f"{dot(st)} <b>{esc(label(st, lang))}</b>")
 
     elif domain == "media_player":
-        smap = {
-            "playing": "▶️ <b>Играет</b>", "paused": "⏸ <b>Пауза</b>",
-            "idle": "⚪ Ожидание", "standby": "😴 Спит", "off": "⚫ Выключен",
-            "buffering": "⏳ Буферизация", "on": "🟢 Включен",
+        media_map = {
+            "playing": f"▶️ <b>{esc(i18n.t('card.media.playing', lang))}</b>",
+            "paused": f"⏸ <b>{esc(i18n.t('card.media.paused', lang))}</b>",
+            "idle": f"⚪ {esc(i18n.t('card.media.idle', lang))}",
+            "standby": f"😴 {esc(i18n.t('card.media.standby', lang))}",
+            "off": f"⚫ {esc(i18n.t('card.media.off', lang))}",
+            "buffering": f"⏳ {esc(i18n.t('card.media.buffering', lang))}",
+            "on": f"🟢 {esc(i18n.t('card.media.on', lang))}",
         }
-        lines.append(smap.get(st, f"{dot(st)} <b>{esc(label(st))}</b>"))
+        lines.append(media_map.get(st, f"{dot(st)} <b>{esc(label(st, lang))}</b>"))
         title = attrs.get("media_title")
         artist = attrs.get("media_artist")
         if title:
@@ -315,83 +265,100 @@ def entity_text(
         vol = attrs.get("volume_level")
         if isinstance(vol, (int, float)):
             vp = round(vol * 100)
-            lines.append(f"🔊 Громкость: {bar(vp, 0, 100)} <b>{vp}%</b>")
+            lines.append(
+                f"🔊 {esc(i18n.t('card.volume', lang))}: {bar(vp, 0, 100)} <b>{vp}%</b>"
+            )
 
     elif domain == "lock":
-        lmap = {
-            "locked": "🔒 <b>Заперт</b>", "unlocked": "🔓 <b>Открыт</b>",
-            "locking": "🔒 Запирается…", "unlocking": "🔓 Открывается…",
+        lock_map = {
+            "locked": f"🔒 <b>{esc(i18n.t('card.lock.locked', lang))}</b>",
+            "unlocked": f"🔓 <b>{esc(i18n.t('card.lock.unlocked', lang))}</b>",
+            "locking": f"🔒 {esc(i18n.t('card.lock.locking', lang))}",
+            "unlocking": f"🔓 {esc(i18n.t('card.lock.unlocking', lang))}",
         }
-        lines.append(lmap.get(st, f"{dot(st)} <b>{esc(label(st))}</b>"))
+        lines.append(lock_map.get(st, f"{dot(st)} <b>{esc(label(st, lang))}</b>"))
 
     elif domain == "alarm_control_panel":
         em = "🔴" if st == "triggered" else "🟢" if st.startswith("armed") else "⚪"
-        lines.append(f"{em} <b>{esc(label(st))}</b>")
+        lines.append(f"{em} <b>{esc(label(st, lang))}</b>")
 
     elif domain == "fan":
         if st == "on":
-            lines.append("🟢 <b>Работает</b>")
+            lines.append(f"🟢 <b>{esc(i18n.t('card.fan.on', lang))}</b>")
             pct = attrs.get("percentage")
             if pct is not None:
-                lines.append(f"🌀 Скорость: {bar(pct, 0, 100)} <b>{fmt_num(pct, '%')}</b>")
+                lines.append(
+                    f"🌀 {esc(i18n.t('card.speed', lang))}: "
+                    f"{bar(pct, 0, 100)} <b>{fmt_num(pct, '%')}</b>"
+                )
         elif st == "off":
-            lines.append("⚪ <b>Выключен</b>")
+            lines.append(f"⚪ <b>{esc(i18n.t('card.fan.off', lang))}</b>")
         else:
-            lines.append(f"{dot(st)} <b>{esc(label(st))}</b>")
+            lines.append(f"{dot(st)} <b>{esc(label(st, lang))}</b>")
 
     elif domain == "vacuum":
-        lines.append(f"<b>{esc(VACUUM_LABELS.get(st, st))}</b>")
+        vacuum = i18n.t(f"vacuum.{st}", lang)
+        if vacuum == f"vacuum.{st}":
+            vacuum = st
+        lines.append(f"<b>{esc(vacuum)}</b>")
         batt = attrs.get("battery_level")
         if batt is not None:
-            lines.append(f"🔋 {bar(batt, 0, 100)} <b>{fmt_num(batt, '%')}</b>")
+            lines.append(
+                f"🔋 {esc(i18n.t('card.battery_level', lang))}: "
+                f"{bar(batt, 0, 100)} <b>{fmt_num(batt, '%')}</b>"
+            )
 
     elif domain == "weather":
-        lines.append(f"<b>{esc(WEATHER_LABELS.get(st, st))}</b>")
+        weather = i18n.t(f"weather.{st}", lang)
+        if weather == f"weather.{st}":
+            weather = st
+        lines.append(f"<b>{esc(weather)}</b>")
         t = attrs.get("temperature")
         if t is not None:
             lines.append(f"🌡 <b>{fmt_num(t, '°')}</b>")
         feels = attrs.get("apparent_temperature")
         if feels is not None:
-            lines.append(f"🥵 Ощущается: <b>{fmt_num(feels, '°')}</b>")
+            lines.append(f"🥵 {esc(i18n.t('card.perceived', lang))}: <b>{fmt_num(feels, '°')}</b>")
         h = attrs.get("humidity")
         if h is not None:
-            lines.append(f"💧 Влажность: <b>{fmt_num(h, '%')}</b>")
+            lines.append(f"💧 {esc(i18n.t('card.humidity', lang))}: <b>{fmt_num(h, '%')}</b>")
         ws = attrs.get("wind_speed")
         if ws is not None:
             wu = attrs.get("wind_speed_unit") or ""
-            lines.append(f"💨 Ветер: <b>{fmt_num(ws)} {esc(wu)}</b>")
+            lines.append(f"💨 {esc(i18n.t('card.wind', lang))}: <b>{fmt_num(ws)} {esc(wu)}</b>")
 
     elif domain == "automation":
         if st == "on":
-            lines.append("🟢 <b>Включена</b>")
+            lines.append(f"🟢 <b>{esc(i18n.t('card.enabled', lang))}</b>")
         elif st == "off":
-            lines.append("⚪ <b>Выключена</b>")
+            lines.append(f"⚪ <b>{esc(i18n.t('card.disabled', lang))}</b>")
         else:
-            lines.append(f"{dot(st)} <b>{esc(label(st))}</b>")
+            lines.append(f"{dot(st)} <b>{esc(label(st, lang))}</b>")
         lt = attrs.get("last_triggered")
         if lt:
-            lines.append(f"⏱ Последний запуск: {esc(str(lt)[:16].replace('T', ' '))}")
+            lines.append(
+                f"⏱ {esc(i18n.t('card.last_run', lang))}: "
+                f"{esc(str(lt)[:16].replace('T', ' '))}"
+            )
 
     elif domain == "camera":
-        lines.append(f"{'📷' if st == 'idle' else dot(st)} <b>{esc(label(st))}</b>")
-        lines.append("Нажмите «📷 Снимок», чтобы получить фото в чат")
+        lines.append(f"{'📷' if st == 'idle' else dot(st)} <b>{esc(label(st, lang))}</b>")
+        lines.append(esc(i18n.t("card.camera_hint", lang)))
 
     elif domain in ("scene", "script", "button"):
-        lines.append("Готов к запуску — нажмите кнопку ниже 👇")
+        lines.append(esc(i18n.t("card.ready", lang)))
 
     else:
-        lines.append(f"{dot(st)} <b>{esc(label(st))}</b>")
+        lines.append(f"{dot(st)} <b>{esc(label(st, lang))}</b>")
 
     if st in ("unavailable", "unknown") and domain not in ("sensor", "binary_sensor"):
-        lines += ["", "⚠️ <i>Устройство недоступно — проверьте связь в Home Assistant</i>"]
+        lines += ["", f"⚠️ <i>{esc(i18n.t('card.unavailable', lang))}</i>"]
     if timers_note:
         lines += ["", f"⏱ <i>{esc(timers_note)}</i>"]
 
     return "\n".join(lines)
 
-
 # ─────────────────────────── Статус системы ───────────────────────────
-
 
 async def tech_text(
     ha: HomeAssistantClient,
@@ -426,9 +393,7 @@ async def tech_text(
     lines += ["", f"🤖 Bot v{__version__} · {fmt_uptime(uptime)}"]
     return "\n".join(lines)
 
-
 # ─────────────────────── Массовое выключение и поиск ───────────────────────
-
 
 def rooms_text(rooms: list[dict], lang: str = "ru", error: str = "") -> str:
     """Текст раздела комнат."""
@@ -444,7 +409,8 @@ def rooms_text(rooms: list[dict], lang: str = "ru", error: str = "") -> str:
             "🏠 <b>Комнаты</b>\n\n"
             "<i>В Home Assistant нет зон с устройствами.</i>\n\n"
             "<i>Создайте зоны: Настройки → Зоны → Добавить зону, "
-            "и назначьте им устройства. Бот берёт комнаты из area_registry.</i>"
+            "и назначьте им устройства. Бот берёт комнаты из area_registry, "
+            "а если зон нет — группирует устройства по подсказке suggested_area.</i>"
         )
     lines = [i18n.t("rooms.title", lang), ""]
     for room in rooms:
@@ -453,14 +419,12 @@ def rooms_text(rooms: list[dict], lang: str = "ru", error: str = "") -> str:
         )
     return "\n".join(lines)
 
-
 def room_text(room: dict, lang: str = "ru") -> str:
     """Карточка комнаты."""
     lines = [f"{room['icon']} <b>{esc(room['name'])}</b>", ""]
     for item in room.get("items", []):
         lines.append(i18n.t("rooms.device", lang, name=esc(item["name"]), state=esc(item["state"])))
     return "\n".join(lines)
-
 
 def turnoff_text(n_lights: int, n_fans: int) -> str:
     """Текст подтверждения массового выключения."""
@@ -473,7 +437,6 @@ def turnoff_text(n_lights: int, n_fans: int) -> str:
         lines.append(f"🌀 Вентиляторы — <b>{n_fans}</b>")
     lines += ["", "<i>Розетки, медиа и другие устройства не затрагиваются.</i>"]
     return "\n".join(lines)
-
 
 def search_text(query: str, matches: list[dict]) -> str:
     """Заголовок выдачи поиска."""

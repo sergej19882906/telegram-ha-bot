@@ -98,7 +98,7 @@ light_on = {
     "attributes": {"friendly_name": "Люстра", "brightness": 128, "supported_color_modes": ["color_temp"]},
 }
 txt = entity_text(light_on)
-check("Люстра" in txt and "Включен" in txt and "▰" in txt and "50%" in txt, f"light card: {txt}")
+check("Люстра" in txt and "Включён" in txt and "▰" in txt and "50%" in txt, f"light card: {txt}")
 kb = entity_kb(light_on, "lights", 1)
 cbds = [b.callback_data for row in kb.inline_keyboard for b in row if b.callback_data]
 check(any("toggle" in c for c in cbds), "light toggle button")
@@ -134,7 +134,7 @@ automation = {
     "attributes": {"friendly_name": "Ночь — гасим свет", "last_triggered": "2026-12-14T09:15:00+00:00"},
 }
 txt = entity_text(automation)
-check("Включена" in txt and "Последний запуск" in txt and "09:15" in txt, f"automation card: {txt}")
+check("Включено" in txt and "Последний запуск" in txt and "09:15" in txt, f"automation card: {txt}")
 kb = entity_kb(automation, "automations", 1)
 flat = [b.text for row in kb.inline_keyboard for b in row]
 check("⏸ Выключить" in flat and "⚡ Сработать сейчас" in flat, f"automation kb: {flat}")

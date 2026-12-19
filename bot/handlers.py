@@ -534,9 +534,9 @@ async def on_callback(
             await show_logbook(cbq, parts[1], int(parts[2]), ha)
             await cbq.answer()
         elif parts[0] == cbx.KIND_THRESH and len(parts) == 6:
-            await handle_threshold(cbq, parts, ha, store)
+            await handle_threshold(cbq, parts, ha, store, lang)
         elif parts[0] == cbx.KIND_TIMER and len(parts) == 5:
-            await handle_timer(cbq, parts, ha)
+            await handle_timer(cbq, parts, ha, lang)
         elif parts[0] == cbx.KIND_SECTION and len(parts) == 3:
             await show_section(cbq, parts[1], int(parts[2]), ha, cfg, lang)
             await cbq.answer()
@@ -554,7 +554,7 @@ async def on_callback(
         elif parts[0] == cbx.KIND_TIMER_CANCEL and len(parts) == 2:
             await cancel_timer(cbq, parts[1], lang)
         elif parts[0] in (cbx.KIND_VIEW, cbx.KIND_ACTION, cbx.KIND_CONFIRM):
-            await handle_entity(cbq, parts, ha, cfg, store, role)
+            await handle_entity(cbq, parts, ha, cfg, store, role, lang)
         else:
             await cbq.answer()
     except HomeAssistantError as e:
@@ -613,7 +613,7 @@ async def show_section(
         await _show(cbq, None, cards.rooms_text(items, lang, error), keyboards.rooms_kb(items))
         return
     states = await section_states(ha, section)
-    await _show(cbq, None, cards.section_text(section, states, page), keyboards.section_kb(section, states, page))
+    await _show(cbq, None, cards.section_text(section, states, page, lang), keyboards.section_kb(section, states, page))
 
 
 async def show_calendar(
@@ -678,6 +678,7 @@ async def render_entity(
     store: StateStore | None = None,
     role: str = "admin",
     cfg: Config | None = None,
+    lang: str = "ru",
 ) -> None:
     eid = cbx.resolve(token)
     if eid is None:
@@ -709,7 +710,7 @@ async def render_entity(
     else:
         text = cards.entity_text(
             state, history=history, alert_spec=_alert_spec(store, eid, alerts_file),
-            timers_note=_timers_note(eid),
+            timers_note=_timers_note(eid), lang=lang,
         )
     await _show(
         cbq, None,
@@ -764,6 +765,7 @@ async def handle_threshold(
     parts: list[str],
     ha: HomeAssistantClient,
     store: StateStore,
+    lang: str = "ru",
 ) -> None:
     """Установить или снять порог датчика."""
     _, token, mode, value, section, page_raw = parts
@@ -788,7 +790,7 @@ async def handle_threshold(
         return
     await _show(
         cbq, None,
-        cards.entity_text(state, alert_spec=spec or None),
+        cards.entity_text(state, alert_spec=spec or None, lang=lang),
         keyboards.entity_kb(state, section, page, alert_spec=spec or None),
     )
     await cbq.answer(toast)
@@ -798,6 +800,7 @@ async def handle_timer(
     cbq: CallbackQuery,
     parts: list[str],
     ha: HomeAssistantClient,
+    lang: str = "ru",
 ) -> None:
     """Запланировать отключение устройства."""
     _, token, minutes, section, page_raw = parts
@@ -815,7 +818,7 @@ async def handle_timer(
     timers.schedule(eid, int(minutes), _chat_id(cbq), label=name, domain=domain)
     await _show(
         cbq, None,
-        cards.entity_text(state, timers_note=_timers_note(eid)),
+        cards.entity_text(state, timers_note=_timers_note(eid), lang=lang),
         keyboards.entity_kb(state, section, page, timers_active=len(timers.for_entity(eid))),
     )
     await cbq.answer(f"⏱ Выключу через {minutes} мин")
@@ -844,11 +847,12 @@ async def handle_entity(
     cfg: Config,
     store: StateStore | None = None,
     role: str = "admin",
+    lang: str = "ru",
 ) -> None:
     kind = parts[0]
     if kind == cbx.KIND_VIEW and len(parts) == 4:
         _, token, section, page_raw = parts
-        await render_entity(cbq, token, section, int(page_raw), ha, store, role, cfg)
+        await render_entity(cbq, token, section, int(page_raw), ha, store, role, cfg, lang)
         await cbq.answer()
         return
 
@@ -874,7 +878,7 @@ async def handle_entity(
             if state is None:
                 await cbq.answer("⚠️ Устройство не найдено", show_alert=True)
                 return
-            text = cards.entity_text(state) + "\n\n⚠️ <b>Нажмите ещё раз для подтверждения</b>"
+            text = cards.entity_text(state, lang=lang) + "\n\n⚠️ <b>Нажмите ещё раз для подтверждения</b>"
             await _show(cbq, None, text, keyboards.entity_kb(state, section, page, confirm=True))
             await cbq.answer()
             return
@@ -897,7 +901,7 @@ async def handle_entity(
                 return
             await _show(
                 cbq, None,
-                cards.entity_text(state),
+                cards.entity_text(state, lang=lang),
                 keyboards.entity_kb(state, section, page, watched=watcher.is_watched(eid, chat)),
             )
             await cbq.answer(toast)
@@ -914,7 +918,7 @@ async def handle_entity(
         else:
             await _show(
                 cbq, None,
-                cards.entity_text(state),
+                cards.entity_text(state, lang=lang),
                 keyboards.entity_kb(state, section, page, watched=watcher.is_watched(eid, _chat_id(cbq))),
             )
         await cbq.answer(toast or "✅ Готово")

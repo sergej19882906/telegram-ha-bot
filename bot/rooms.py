@@ -132,7 +132,39 @@ async def load_rooms(ha: HomeAssistantClient) -> tuple[list[dict[str, Any]], str
         return [], error
     mapping = _build_areas(areas, devices, entities)
     states = await ha.states()
-    return rooms_list(mapping, states), ""
+    rooms = rooms_list(mapping, states)
+    if rooms:
+        return rooms, ""
+    # запасной путь: группировка по атрибуту suggested_area (HA подставляет
+    # предполагаемую комнату для новых устройств)
+    fallback = rooms_from_suggested(states)
+    if fallback:
+        return fallback, ""
+    return [], ""
+
+
+def rooms_from_suggested(states: list[dict]) -> list[dict[str, Any]]:
+    """Сгруппировать устройства по атрибуту suggested_area (если зон нет)."""
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for s in states:
+        attrs = s.get("attributes") or {}
+        area = str(attrs.get("suggested_area") or "").strip()
+        if not area:
+            continue
+        eid = str(s.get("entity_id", ""))
+        if not eid:
+            continue
+        groups.setdefault(area, []).append({
+            "entity_id": eid,
+            "name": attrs.get("friendly_name") or eid.split(".", 1)[-1].replace("_", " ").capitalize(),
+            "state": str(s.get("state", "unknown")),
+        })
+    out: list[dict[str, Any]] = [
+        {"area_id": name.lower(), "name": name, "icon": area_icon(name), "items": items}
+        for name, items in groups.items()
+    ]
+    out.sort(key=lambda r: r["name"].lower())
+    return out
 
 
 def rooms_list(areas: dict[str, dict[str, Any]], states: list[dict]) -> list[dict[str, Any]]:

@@ -19,6 +19,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from . import i18n
 from .widgets import fmt_num
 
 log = logging.getLogger(__name__)
@@ -94,14 +95,14 @@ def critical_text(state: dict) -> str:
     return f"{label}\n<b>{name}</b>"
 
 
-def threshold_text(spec: dict[str, Any]) -> str:
+def threshold_text(spec: dict[str, Any], lang: str = "ru") -> str:
     """Человекочитаемое описание порога."""
     parts: list[str] = []
     if spec.get("above") is not None:
-        parts.append(f"выше {fmt_num(spec['above'])}")
+        parts.append(f"{i18n.t('card.above', lang)} {fmt_num(spec['above'])}")
     if spec.get("below") is not None:
-        parts.append(f"ниже {fmt_num(spec['below'])}")
-    return ", ".join(parts) if parts else "не задан"
+        parts.append(f"{i18n.t('card.below', lang)} {fmt_num(spec['below'])}")
+    return ", ".join(parts) if parts else i18n.t("card.not_set", lang)
 
 
 def margin(value: float) -> float:
