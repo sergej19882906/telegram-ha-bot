@@ -78,5 +78,8 @@ jobs:
       - name: Config editor tests
         run: python -X utf8 tests/test_config_editor.py
 
+      - name: v1.10 tests
+        run: python -X utf8 tests/test_v110.py
+
       - name: Smoke dispatcher build
         run: python -X utf8 tests/smoke_dispatcher.py

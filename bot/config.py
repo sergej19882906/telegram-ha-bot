@@ -59,6 +59,7 @@ class Config:
     panel_port: int = 0             # 0 = панель выключена
     panel_token: str = ""           # админ-токен панели
     panel_read_token: str = ""      # токен только для просмотра
+    mini_app_url: str = ""          # публичный HTTPS-адрес панели для Mini App
     log_file: str = ""
     request_timeout: float = 10.0
     state_refresh_delay: float = 0.4  # пауза перед перечитыванием состояния после действия
@@ -97,6 +98,7 @@ class Config:
             panel_port=int(_parse_float(os.getenv("PANEL_PORT"), 0)),
             panel_token=(os.getenv("PANEL_TOKEN") or "").strip(),
             panel_read_token=(os.getenv("PANEL_READ_TOKEN") or "").strip(),
+            mini_app_url=(os.getenv("MINI_APP_URL") or "").strip(),
             log_file=(os.getenv("LOG_FILE") or "").strip(),
             request_timeout=_parse_float(os.getenv("HA_TIMEOUT"), 10.0),
             watch_interval=max(5.0, _parse_float(os.getenv("WATCH_INTERVAL"), 30.0)),

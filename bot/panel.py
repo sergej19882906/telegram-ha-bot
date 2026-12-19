@@ -14,12 +14,16 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
 import logging
 import secrets
 import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from aiohttp import web
 
@@ -658,6 +662,137 @@ class Panel:
             return web.json_response({"error": str(e), "saved": False}, status=400)
         return web.json_response(result)
 
+    async def handle_notifications(self, request: web.Request) -> web.Response:
+        session, error = self._require(request)
+        if error is not None or session is None:
+            return error or web.json_response({"error": "unauthorized"}, status=401)
+        try:
+            limit = min(200, max(1, int(request.query.get("limit", "60") or 60)))
+        except ValueError:
+            limit = 60
+        return web.json_response({"items": self.store.get_notifications(limit)})
+
+    async def handle_history(self, request: web.Request) -> web.Response:
+        """Ряды истории по числовым датчикам — для графиков."""
+        session, error = self._require(request)
+        if error is not None or session is None:
+            return error or web.json_response({"error": "unauthorized"}, status=401)
+        try:
+            hours = min(720, max(1, int(request.query.get("hours", "24") or 24)))
+        except ValueError:
+            hours = 24
+        domain = request.query.get("domain", "sensor")
+        try:
+            states = await self.ha.states()
+        except Exception as e:
+            return web.json_response({"error": str(e)}, status=502)
+
+        wanted = {"temperature", "humidity", "power", "energy", "battery", "pressure", "illuminance"}
+        items: list[dict[str, Any]] = []
+        for s in states:
+            eid = str(s.get("entity_id", ""))
+            attrs = s.get("attributes") or {}
+            if domain and not eid.startswith(domain + "."):
+                continue
+            if attrs.get("device_class") not in wanted:
+                continue
+            try:
+                float(str(s.get("state")).replace(",", "."))
+            except (TypeError, ValueError):
+                continue
+            items.append({
+                "entity_id": eid,
+                "name": attrs.get("friendly_name") or eid.split(".", 1)[-1],
+                "unit": attrs.get("unit") or "",
+                "device_class": attrs.get("device_class"),
+            })
+            if len(items) >= 15:
+                break
+
+        series: list[dict[str, Any]] = []
+        for item in items:
+            try:
+                values = await self.ha.history(item["entity_id"], hours=hours)
+            except Exception:
+                values = []
+            if len(values) < 2:
+                continue
+            series.append({
+                **item,
+                "values": values,
+                "min": min(values),
+                "max": max(values),
+                "avg": round(sum(values) / len(values), 2),
+            })
+        return web.json_response({"items": series, "hours": hours})
+
+    async def handle_miniapp(self, request: web.Request) -> web.Response:
+        """Вход в панель как Mini App: проверка initData от Telegram."""
+        try:
+            payload = await request.json()
+        except Exception:
+            return web.json_response({"error": "invalid json"}, status=400)
+        init_data = str((payload or {}).get("initData", ""))
+        user = self.verify_miniapp(init_data)
+        if user is None:
+            return web.json_response({"error": "invalid initData"}, status=401)
+        uid = user.get("id")
+        role = self.role_for_user(uid)
+        if role is None:
+            return web.json_response({"error": "forbidden"}, status=403)
+        sid = secrets.token_urlsafe(32)
+        self.sessions[sid] = Session(role)
+        response = web.json_response({"ok": True, "role": role})
+        response.set_cookie(
+            COOKIE_NAME,
+            sid,
+            httponly=True,
+            samesite="Strict",
+            secure=self.cfg.panel_host not in ("127.0.0.1", "localhost"),
+            max_age=SESSION_TTL,
+        )
+        return response
+
+    def role_for_user(self, user_id: Any) -> str | None:
+        """Роль по Telegram ID пользователя."""
+        try:
+            uid = int(user_id)
+        except (TypeError, ValueError):
+            return None
+        if self.cfg.allowed_user_ids and uid in self.cfg.allowed_user_ids:
+            return "admin"
+        if self.cfg.view_only_user_ids and uid in self.cfg.view_only_user_ids:
+            return "viewer"
+        return None
+
+    def verify_miniapp(self, init_data: str) -> dict[str, Any] | None:
+        """Проверить подпись initData (Telegram Mini App)."""
+        if not init_data or not self.cfg.bot_token:
+            return None
+        pairs: dict[str, str] = {}
+        for chunk in init_data.split("&"):
+            if "=" not in chunk:
+                continue
+            key, _, value = chunk.partition("=")
+            # значения в initData URL-кодированы, а подпись считается по декодированным
+            pairs[key] = unquote(value)
+        received = pairs.pop("hash", "")
+        if not received:
+            return None
+        check_string = "\n".join(f"{k}={pairs[k]}" for k in sorted(pairs))
+        secret = hmac.new(b"WebAppData", self.cfg.bot_token.encode("utf-8"), hashlib.sha256).digest()
+        expected = hmac.new(secret, check_string.encode("utf-8"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected, received):
+            return None
+        raw_user = pairs.get("user")
+        if not raw_user:
+            return None
+        try:
+            user = json.loads(raw_user)
+        except json.JSONDecodeError:
+            return None
+        return user if isinstance(user, dict) else None
+
     async def handle_index(self, request: web.Request) -> web.Response:
         """Статика панели."""
         path = ui_file()
@@ -688,6 +823,9 @@ class Panel:
         app.router.add_get("/api/thresholds", self.handle_thresholds)
         app.router.add_post("/api/thresholds", self.handle_threshold_set)
         app.router.add_get("/api/settings", self.handle_settings)
+        app.router.add_get("/api/notifications", self.handle_notifications)
+        app.router.add_get("/api/history", self.handle_history)
+        app.router.add_post("/api/miniapp", self.handle_miniapp)
         app.router.add_get("/api/config/{kind}", self.handle_config_get)
         app.router.add_post("/api/config/{kind}/preview", self.handle_config_preview)
         app.router.add_put("/api/config/{kind}", self.handle_config_save)

@@ -9,6 +9,7 @@ from aiogram.types import (
     InlineKeyboardMarkup,
     KeyboardButton,
     ReplyKeyboardMarkup,
+    WebAppInfo,
 )
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
@@ -51,23 +52,26 @@ def main_menu() -> InlineKeyboardMarkup:
     return b.as_markup()
 
 
-def main_reply_kb(lang: str = "ru") -> ReplyKeyboardMarkup:
+def main_reply_kb(lang: str = "ru", mini_app_url: str = "") -> ReplyKeyboardMarkup:
     """Нижнее постоянное меню (ReplyKeyboard) — быстрые кнопки внизу чата."""
-    return ReplyKeyboardMarkup(
-        keyboard=[
-            [
-                KeyboardButton(text=_t("btn.control", lang)),
-                KeyboardButton(text=_t("btn.states", lang)),
-            ],
-            [
-                KeyboardButton(text=_t("btn.rooms", lang)),
-                KeyboardButton(text=_t("btn.macros", lang)),
-            ],
-            [
-                KeyboardButton(text=_t("btn.help", lang)),
-                KeyboardButton(text=_t("btn.status", lang)),
-            ],
+    rows = [
+        [
+            KeyboardButton(text=_t("btn.control", lang)),
+            KeyboardButton(text=_t("btn.states", lang)),
         ],
+        [
+            KeyboardButton(text=_t("btn.rooms", lang)),
+            KeyboardButton(text=_t("btn.macros", lang)),
+        ],
+        [
+            KeyboardButton(text=_t("btn.help", lang)),
+            KeyboardButton(text=_t("btn.status", lang)),
+        ],
+    ]
+    if mini_app_url:
+        rows.append([KeyboardButton(text=_t("btn.panel", lang), web_app=WebAppInfo(url=mini_app_url))])
+    return ReplyKeyboardMarkup(
+        keyboard=rows,
         resize_keyboard=True,
         input_field_placeholder=_t("btn.placeholder", lang),
     )

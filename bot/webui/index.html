@@ -133,10 +133,13 @@ const I18N = {
     "logout":"Выйти",
     "tab.home":"Дом","tab.devices":"Устройства","tab.rooms":"Комнаты","tab.energy":"Энергия",
     "tab.logbook":"Журнал","tab.macros":"Сценарии","tab.schedules":"Расписание",
-    "tab.thresholds":"Пороги","tab.settings":"Настройки",
+    "tab.thresholds":"Пороги","tab.settings":"Настройки","tab.history":"История",
+    "tab.notifications":"Уведомления",
     "stat.lights":"Свет","stat.temp":"Температура","stat.locks":"Замки","stat.power":"Нагрузка",
     "stat.home":"Дома","stat.entities":"Сущностей","stat.today":"За сутки","stat.peak":"Пик",
     "stat.consumers":"Потребители","stat.next":"Ближайший запуск","stat.events":"Событий",
+    "stat.min":"Минимум","stat.max":"Максимум","stat.avg":"Среднее",
+    "haCard":"Карточка для Home Assistant","haCardHint":"Вставьте в Lovelace (YAML) — панель откроется внутри дашборда:",
     "search":"Поиск по названию…","allTypes":"Все типы","refresh":"Обновить","open":"Открыть",
     "toggle":"Включить/выключить","brightness":"Яркость 50%","brightness100":"Яркость 100%",
     "temperature":"Температура 22°","openCover":"Открыть","closeCover":"Закрыть",
@@ -164,10 +167,13 @@ const I18N = {
     "logout":"Sign out",
     "tab.home":"Home","tab.devices":"Devices","tab.rooms":"Rooms","tab.energy":"Energy",
     "tab.logbook":"Logbook","tab.macros":"Scenes","tab.schedules":"Schedule",
-    "tab.thresholds":"Thresholds","tab.settings":"Settings",
+    "tab.thresholds":"Thresholds","tab.settings":"Settings","tab.history":"History",
+    "tab.notifications":"Notifications",
     "stat.lights":"Lights","stat.temp":"Temperature","stat.locks":"Locks","stat.power":"Load",
     "stat.home":"At home","stat.entities":"Entities","stat.today":"24 h","stat.peak":"Peak",
     "stat.consumers":"Consumers","stat.next":"Next run","stat.events":"Events",
+    "stat.min":"Minimum","stat.max":"Maximum","stat.avg":"Average",
+    "haCard":"Home Assistant card","haCardHint":"Paste into Lovelace (YAML) — the panel opens inside your dashboard:",
     "search":"Search by name…","allTypes":"All types","refresh":"Refresh","open":"Open",
     "toggle":"Turn on/off","brightness":"Brightness 50%","brightness100":"Brightness 100%",
     "temperature":"Temperature 22°","openCover":"Open","closeCover":"Close",
@@ -248,7 +254,7 @@ function sparkline(values) {
 }
 
 /* ───────── навигация ───────── */
-const TABS = ["home","devices","rooms","energy","logbook","macros","schedules","thresholds","settings"];
+const TABS = ["home","devices","rooms","energy","history","logbook","notifications","macros","schedules","thresholds","settings"];
 let ACTIVE = "home";
 function buildNav() {
   $("nav").innerHTML = TABS.map((tab) =>
@@ -266,6 +272,8 @@ async function render() {
     else if (ACTIVE === "devices") await viewDevices(v);
     else if (ACTIVE === "rooms") await viewRooms(v);
     else if (ACTIVE === "energy") await viewEnergy(v);
+    else if (ACTIVE === "history") await viewHistory(v);
+    else if (ACTIVE === "notifications") await viewNotifications(v);
     else if (ACTIVE === "logbook") await viewLogbook(v);
     else if (ACTIVE === "macros") await viewMacros(v);
     else if (ACTIVE === "schedules") await viewSchedules(v);
@@ -379,6 +387,68 @@ async function viewLogbook(v) {
     `<div class="row"><span class="ic">•</span>
       <div class="nm"><b>${esc(e.name)}</b><span>${esc(String(e.when).slice(0, 16).replace("T", " "))}</span></div>
       ${e.state ? `<span class="badge">${esc(e.state)}</span>` : ""}</div>`).join("");
+  v.innerHTML = rows || `<div class="card muted">${esc(t("noData"))}</div>`;
+}
+
+/* ───────── графики истории ───────── */
+function fmtNum(v) {
+  const n = Number(v);
+  if (!isFinite(n)) return "—";
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+}
+function svgChart(values, unit) {
+  if (!values || values.length < 2) return "";
+  const w = 560, h = 140, pad = 8;
+  const lo = Math.min(...values), hi = Math.max(...values);
+  const span = (hi - lo) || 1;
+  const step = (w - pad * 2) / (values.length - 1);
+  const pts = values.map((val, i) => {
+    const x = pad + i * step;
+    const y = h - pad - ((val - lo) / span) * (h - pad * 2);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  const area = `${pad},${h - pad} ${pts.join(" ")} ${(w - pad).toFixed(1)},${h - pad}`;
+  const avg = values.reduce((a, b) => a + b, 0) / values.length;
+  return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" preserveAspectRatio="none">
+      <defs><linearGradient id="g" x1="0" x2="0" y1="0" y2="1">
+        <stop offset="0%" stop-color="var(--accent)" stop-opacity=".35"/>
+        <stop offset="100%" stop-color="var(--accent)" stop-opacity="0"/>
+      </linearGradient></defs>
+      <polygon points="${area}" fill="url(#g)"></polygon>
+      <polyline points="${pts.join(" ")}" fill="none" stroke="var(--accent)" stroke-width="2"
+                stroke-linejoin="round" stroke-linecap="round"></polyline>
+    </svg>
+    <div class="kv"><span>${esc(t("stat.min"))}</span><b>${fmtNum(lo)} ${esc(unit || "")}</b></div>
+    <div class="kv"><span>${esc(t("stat.max"))}</span><b>${fmtNum(hi)} ${esc(unit || "")}</b></div>
+    <div class="kv"><span>${esc(t("stat.avg"))}</span><b>${fmtNum(Math.round(avg * 10) / 10)} ${esc(unit || "")}</b></div>`;
+}
+
+async function viewHistory(v) {
+  const hours = window.__hours || 24;
+  const d = await api(`/api/history?hours=${hours}`);
+  const cards = (d.items || []).map((it) =>
+    `<div class="card" style="margin-bottom:12px">
+      <div style="display:flex;gap:10px;align-items:baseline;margin-bottom:6px">
+        <b>${esc(it.name)}</b><span class="muted">${esc(it.entity_id)}</span>
+      </div>
+      ${svgChart(it.values, it.unit)}
+    </div>`).join("");
+  v.innerHTML = `
+    <div class="toolbar">
+      <button class="btn" onclick="setHours(24)">24 ч</button>
+      <button class="btn" onclick="setHours(168)">7 дн</button>
+      <button class="btn" onclick="setHours(720)">30 дн</button>
+    </div>
+    ${cards || `<div class="card muted">${esc(t("noData"))}</div>`}`;
+}
+function setHours(h) { window.__hours = h; render(); }
+
+async function viewNotifications(v) {
+  const d = await api("/api/notifications?limit=100");
+  const rows = (d.items || []).map((n) =>
+    `<div class="row"><span class="ic">🔔</span>
+      <div class="nm"><b>${esc(String(n.text).replace(/<[^>]+>/g, ""))}</b>
+        <span>${esc(new Date((n.at || 0) * 1000).toLocaleString())} · ${esc(n.source || "")}</span></div></div>`).join("");
   v.innerHTML = rows || `<div class="card muted">${esc(t("noData"))}</div>`;
 }
 
@@ -542,7 +612,14 @@ async function viewSettings(v) {
       <button class="btn" onclick="setLang('ru')">Русский</button>
       <button class="btn" onclick="setLang('en')">English</button>
       <button class="btn" onclick="toggleTheme()">${esc(t("theme"))}</button>
-    </div>`;
+    </div>
+    <div class="sec">${esc(t("haCard"))}</div>
+    <div class="muted" style="margin-bottom:8px">${esc(t("haCardHint"))}</div>
+    <pre id="ha-snippet" style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;
+      padding:12px;overflow:auto;font-size:12.5px"></pre>`;
+  const url = location.origin + "/panel";
+  $("ha-snippet").textContent =
+    'type: iframe\\nurl: ' + url + '\\naspect_ratio: "16:9"';
 }
 
 function setLang(lang) {
@@ -646,7 +723,24 @@ $("modal").onclick = (e) => { if (e.target === $("modal")) closeModal(); };
       $("app").classList.remove("hidden");
       $("role").textContent = ROLE === "admin" ? "admin" : "viewer";
       render();
-    } catch (e) { showLogin(); }
+    } catch (e) {
+      // Mini App: вход по подписи Telegram, без токена
+      if (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) {
+        try {
+          const r = await api("/api/miniapp", {
+            method: "POST",
+            body: {initData: window.Telegram.WebApp.initData},
+          });
+          ROLE = r.role;
+          $("login").classList.add("hidden");
+          $("app").classList.remove("hidden");
+          $("role").textContent = ROLE === "admin" ? "admin" : "viewer";
+          render();
+          return;
+        } catch (err) { /* остаёмся на форме входа */ }
+      }
+      showLogin();
+    }
   })();
 })();
 </script>

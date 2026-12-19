@@ -12,7 +12,7 @@ from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import BotCommand
+from aiogram.types import BotCommand, MenuButtonWebApp, WebAppInfo
 
 from . import callbacks as cbx
 from . import notify as notify_mod
@@ -112,6 +112,17 @@ async def main() -> None:
     ])
 
     dp = await build_dispatcher()
+    if cfg.mini_app_url:
+        try:
+            await bot.set_chat_menu_button(
+                menu_button=MenuButtonWebApp(
+                    text="🏠 Панель",
+                    web_app=WebAppInfo(url=cfg.mini_app_url),
+                )
+            )
+            log.info("Mini App включён: %s", cfg.mini_app_url)
+        except Exception as e:
+            log.warning("Не удалось включить кнопку меню Mini App: %s", e)
     watch_task = asyncio.create_task(
         run_watcher(
             bot,
@@ -145,6 +156,7 @@ async def main() -> None:
                 lambda: _known_chats(store, cfg),
                 cfg.default_lang,
                 extra_setup=panel.register if cfg.panel_port else None,
+                on_send=lambda text, source="ha": store.add_notification(text, source=source),
             )
             await notify_server.start()
             if cfg.panel_port:

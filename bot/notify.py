@@ -47,6 +47,7 @@ class NotifyServer:
         notify_targets: Any,
         language: str = "ru",
         extra_setup: Any = None,
+        on_send: Any = None,
     ) -> None:
         self.host = host
         self.port = port
@@ -55,6 +56,7 @@ class NotifyServer:
         self.notify_targets = notify_targets
         self.language = language
         self.extra_setup = extra_setup
+        self.on_send = on_send
         self._runner: web.AppRunner | None = None
         self._last_marker: str | None = None
         self._marker_seen_at: float | None = None
@@ -120,6 +122,11 @@ class NotifyServer:
                 sent += 1
             except Exception as e:
                 log.warning("Не удалось отправить уведомление в чат %s: %s", chat, e)
+        if self.on_send is not None:
+            try:
+                self.on_send(text, source="ha")
+            except Exception as e:
+                log.warning("Не удалось записать уведомление в журнал: %s", e)
         if marker:
             self._roundtrip[str(marker)] = {"at": time.time(), "sent": sent}
         return web.json_response({"ok": True, "sent": sent})

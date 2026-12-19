@@ -298,18 +298,19 @@ async def cmd_start(
     state: FSMContext,
     ha: HomeAssistantClient,
     lang: str = "ru",
+    cfg: Config | None = None,
 ) -> None:
     await state.clear()
     await _home_or_error(message, ha, lang)
-    await _attach_reply_kb(message, lang)
+    await _attach_reply_kb(message, lang, cfg.mini_app_url if cfg else "")
 
 
-async def _attach_reply_kb(message: Message, lang: str) -> None:
+async def _attach_reply_kb(message: Message, lang: str, mini_app_url: str = "") -> None:
     """Показать нижнее постоянное меню (быстрые кнопки)."""
     try:
         await message.answer(
             i18n.t("btn.hint", lang),
-            reply_markup=keyboards.main_reply_kb(lang),
+            reply_markup=keyboards.main_reply_kb(lang, mini_app_url),
         )
     except Exception as e:
         log.warning("Не удалось показать нижнее меню: %s", e)
@@ -967,10 +968,15 @@ async def cmd_help(message: Message, lang: str = "ru") -> None:
 
 
 @commands_router.message(Command("menu"), PRIVATE_CHAT)
-async def cmd_menu(message: Message, ha: HomeAssistantClient, lang: str = "ru") -> None:
+async def cmd_menu(
+    message: Message,
+    ha: HomeAssistantClient,
+    lang: str = "ru",
+    cfg: Config | None = None,
+) -> None:
     """Inline-меню в сообщении + нижнее быстрое меню."""
     await _home_or_error(message, ha, lang)
-    await _attach_reply_kb(message, lang)
+    await _attach_reply_kb(message, lang, cfg.mini_app_url if cfg else "")
 
 
 @commands_router.message(Command("hide"), PRIVATE_CHAT)

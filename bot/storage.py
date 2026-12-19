@@ -15,13 +15,18 @@ import json
 import logging
 import os
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
 log = logging.getLogger(__name__)
 
+# Сколько последних уведомлений хранить в state.json
+NOTIFICATION_LIMIT = 200
+
 EMPTY: dict[str, Any] = {
     "callbacks": {}, "watches": {}, "alerts": {}, "timers": {}, "langs": {}, "chats": [],
+    "notifications": [],
 }
 
 
@@ -37,6 +42,7 @@ class StateStore:
             "timers": dict(EMPTY["timers"]),
             "langs": dict(EMPTY["langs"]),
             "chats": list(EMPTY["chats"]),
+            "notifications": list(EMPTY["notifications"]),
         }
         self._dirty = False
 
@@ -75,6 +81,9 @@ class StateStore:
         chats = data.get("chats")
         if isinstance(chats, list):
             self._data["chats"] = [int(c) for c in chats if str(c).lstrip("-").isdigit()]
+        notes = data.get("notifications")
+        if isinstance(notes, list):
+            self._data["notifications"] = [n for n in notes if isinstance(n, dict)][-NOTIFICATION_LIMIT:]
         log.info(
             "Состояние загружено: callback-ов %d, подписок %d",
             len(self._data["callbacks"]), len(self._data["watches"]),
@@ -164,6 +173,26 @@ class StateStore:
         if chat_id not in chats:
             chats.append(int(chat_id))
             self._dirty = True
+
+    # ─────────────────────────── журнал уведомлений ───────────────────────────
+
+    def add_notification(self, text: str, source: str = "bot", chat_id: int | None = None) -> None:
+        """Записать отправленное уведомление в кольцевой буфер."""
+        notes = self._data.setdefault("notifications", [])
+        notes.append({
+            "at": time.time(),
+            "text": str(text)[:500],
+            "source": source,
+            "chat_id": chat_id,
+        })
+        if len(notes) > NOTIFICATION_LIMIT:
+            del notes[:-NOTIFICATION_LIMIT]
+        self._dirty = True
+
+    def get_notifications(self, limit: int = 100) -> list[dict[str, Any]]:
+        """Последние отправленные уведомления (свежие сверху)."""
+        notes = list(self._data.get("notifications", []))
+        return notes[-limit:][::-1]
 
     # ─────────────────────────── язык пользователя ───────────────────────────
 

@@ -130,6 +130,8 @@ async def _notify(bot: Bot, chats: set[int], text: str, kb: InlineKeyboardMarkup
     """Разослать уведомление всем указанным чатам (параллельно)."""
     if not chats:
         return
+    if _store is not None:
+        _store.add_notification(text, source="bot")
 
     async def send(chat: int) -> None:
         try:
