@@ -37,6 +37,24 @@ HA_TOKEN=долгосрочный токен из HA
 ALLOWED_USER_IDS=ваш Telegram ID
 ```
 
+### Веб-панель и Mini App (по желанию)
+
+```env
+PANEL_PORT=8090
+PANEL_HOST=127.0.0.1
+PANEL_TOKEN=длинный-случайный-токен
+MINI_APP_URL=https://ваш-домен/panel
+```
+
+Панель: `http://127.0.0.1:8090/panel`. С `MINI_APP_URL` в Telegram появится кнопка
+меню «🏠 Панель» — панель открывается прямо в чате (вход по подписи Telegram).
+
+### Фиксированные версии зависимостей
+
+```bat
+.venv\Scripts\python -m pip install -r requirements.lock
+```
+
 ## 4. Запуск
 
 ```bat

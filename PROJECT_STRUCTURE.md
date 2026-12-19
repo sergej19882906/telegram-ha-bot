@@ -37,6 +37,7 @@ telegram-ha-bot/
 │   └── widgets.py           # бары, точки, форматирование, спарклайны
 ├── launcher.py              # точка входа для PyInstaller
 ├── healthcheck.py           # проверка живости (Docker HEALTHCHECK)
+├── bot/webui/               # веб-панель: index.html и карточка для HA
 ├── scripts/                 # install/start/stop/status/deploy/uninstall (sh и bat) + systemd-юнит
 ├── tests/                   # автотесты без сети и токенов
 │   ├── test_render.py       # тексты и клавиатуры
@@ -54,6 +55,8 @@ telegram-ha-bot/
 │   ├── test_panel.py        # веб-панель: роли, API, CSRF
 │   ├── test_panel_integration.py # /notify и /panel на одном порту
 │   ├── test_config_editor.py # валидация, запись, бэкап, откат
+│   ├── test_v110.py        # история, журнал уведомлений, Mini App
+│   ├── test_docs.py        # соответствие документации коду
 │   └── smoke_dispatcher.py  # сборка диспетчера
 ├── .github/workflows/
 │   ├── tests.yml            # CI: ruff, mypy, тесты (Python 3.12 и 3.13)
@@ -64,6 +67,7 @@ telegram-ha-bot/
 ├── pyproject.toml           # настройки ruff и mypy
 ├── alerts.json.example · macros.json.example · schedules.json.example
 ├── .env.example
+├── docs/                    # инструкции (например, карточка панели для HA)
 ├── README.md                # основная инструкция
 ├── README_LINUX.md · README_WINDOWS.md · README_DOCKER.md
 ├── UPDATE_NOTES.md          # история изменений

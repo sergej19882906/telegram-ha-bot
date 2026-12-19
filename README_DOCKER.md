@@ -35,7 +35,35 @@ docker run -d --name ha-telegram-bot --restart unless-stopped \
   ghcr.io/sergej19882906/telegram-ha-bot:latest
 ```
 
-Теги: `latest`, `main`, `1.5.0`, `1.5`, `sha-<commit>`.
+Теги: `latest`, `main`, `1.10.0`, `1.10`, `sha-<commit>`.
+
+## Веб-панель в контейнере
+
+Панель слушает порт 8090 — пробросьте его и задайте токен:
+
+```env
+PANEL_PORT=8090
+PANEL_HOST=0.0.0.0
+PANEL_TOKEN=длинный-случайный-токен
+```
+
+```bash
+docker run -d --name ha-telegram-bot --restart unless-stopped \
+  --env-file .env \
+  -v ha-bot-state:/data \
+  -e STATE_FILE=/data/state.json \
+  -p 8099:8099 -p 8090:8090 \
+  ghcr.io/sergej19882906/telegram-ha-bot:latest
+```
+
+Панель: `http://<ip>:8090/panel`. Внутри контейнера `PANEL_HOST` должен быть
+`0.0.0.0`, иначе порт не откроется наружу.
+
+Для Mini App укажите публичный HTTPS-адрес в `MINI_APP_URL` — тогда панель
+открывается прямо в чате Telegram.
+
+> Если публикуете панель наружу, поставьте перед ней reverse proxy с HTTPS и
+> ограничьте доступ токеном.
 
 ## Состояние и тома
 
@@ -95,6 +123,10 @@ docker exec ha-telegram-bot python healthcheck.py 180
 docker build -t telegram-ha-bot:local .
 docker run --rm -it --env-file .env telegram-ha-bot:local
 ```
+
+Образ ставит зависимости из `requirements.txt`. Для воспроизводимой сборки
+замените его на `requirements.lock` (зафиксированные версии) — в `Dockerfile`
+это одна строка `RUN pip install -r requirements.lock`.
 
 ## Частые проблемы
 

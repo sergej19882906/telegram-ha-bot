@@ -43,6 +43,28 @@ ALLOWED_USER_IDS=ваш Telegram ID
 
 Узнать свой Telegram ID можно у @userinfobot или из сообщения об ошибке доступа.
 
+### Веб-панель и Mini App (по желанию)
+
+```env
+PANEL_PORT=8090
+PANEL_HOST=127.0.0.1     # 0.0.0.0 — чтобы панель была видна из сети
+PANEL_TOKEN=длинный-случайный-токен
+MINI_APP_URL=https://ваш-домен/panel   # публичный HTTPS-адрес для Mini App
+```
+
+Панель откроется на `http://127.0.0.1:8090/panel`. С `MINI_APP_URL` в Telegram
+появляется кнопка меню «🏠 Панель» — панель открывается прямо в чате, вход по
+подписи Telegram без токена.
+
+Если панель должна быть доступна снаружи (например, для Mini App), закройте её
+обратным прокси с HTTPS и оставьте `PANEL_HOST=127.0.0.1`.
+
+### Фиксированные версии зависимостей
+
+```bash
+.venv/bin/pip install -r requirements.lock   # вместо requirements.txt
+```
+
 ## 4. Запуск
 
 ```bash
@@ -64,6 +86,16 @@ journalctl -u ha-telegram-bot --since today
 ./scripts/status.sh     # статус и heartbeat
 ./scripts/stop.sh
 ```
+
+## 5a. Обновление одной командой
+
+```bash
+./scripts/deploy.sh
+```
+
+Забирает изменения, обновляет зависимости, перезапускает сервис и проверяет
+живость через `healthcheck.py`. Если бот не поднялся — откатывается на предыдущий
+коммит и запускает его снова.
 
 ## 6. Удаление
 

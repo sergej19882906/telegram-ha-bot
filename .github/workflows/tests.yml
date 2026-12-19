@@ -81,5 +81,8 @@ jobs:
       - name: v1.10 tests
         run: python -X utf8 tests/test_v110.py
 
+      - name: Documentation audit
+        run: python -X utf8 tests/test_docs.py
+
       - name: Smoke dispatcher build
         run: python -X utf8 tests/smoke_dispatcher.py

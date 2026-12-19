@@ -377,6 +377,27 @@ PANEL_READ_TOKEN=токен-для-просмотра   # необязатель
   с HTTPS). Сессия — cookie `HttpOnly` + `SameSite=Strict`, изменяющие запросы
   требуют служебный заголовок (защита от CSRF). Токены HA и Telegram в API не отдаются.
 
+### API панели
+
+| Метод | Путь | Назначение |
+|---|---|---|
+| POST | `/login`, `/logout` | вход и выход |
+| POST | `/api/miniapp` | вход как Mini App (по подписи Telegram) |
+| GET | `/api/whoami` | текущая роль |
+| GET | `/api/overview` | сводка дома |
+| GET | `/api/entities?domain=&q=&page=&size=` | список устройств с фильтрами |
+| GET | `/api/entity/<id>` | карточка устройства, атрибуты, история |
+| POST | `/api/entity/<id>/action` | действие (toggle, bri, ct, temp, hvac, op, pos, lock, unlock) |
+| GET | `/api/rooms`, `/api/energy`, `/api/history`, `/api/logbook` | комнаты, энергия, графики, журнал |
+| GET | `/api/macros`, `/api/schedules`, `/api/thresholds` | конфиги (чтение) |
+| POST | `/api/macros/<i>/run` | запуск сценария |
+| GET | `/api/notifications` | журнал отправленных уведомлений |
+| GET | `/api/settings` | роль, версии, пути к файлам |
+| GET/PUT | `/api/config/<kind>` | чтение и запись конфига (`macros`, `schedules`, `alerts`) |
+| POST | `/api/config/<kind>/preview` | проверка без записи + список изменений |
+| POST | `/api/config/<kind>/rollback` | возврат резервной копии |
+| DELETE | `/api/config/<kind>/<item>` | удаление записи из конфига |
+
 ## 🔑 Настройка доступа
 
 - `ALLOWED_USER_IDS=` (пусто) — **бот не запустится**: так дом не окажется под управлением
@@ -496,8 +517,9 @@ telegram-ha-bot/
 ├── .github/workflows/ # tests.yml (CI) · build.yml (бинарники) · docker.yml (образы GHCR)
 ├── launcher.py        # точка входа для PyInstaller
 ├── healthcheck.py     # проверка живости (Docker HEALTHCHECK, мониторинг)
-├── scripts/           # install/start/stop/status/uninstall (sh и bat) + systemd-юнит
-├── tests/             # render · storage · actions · features · advanced · v15 · rooms · smoke
+├── docs/              # инструкции (например, карточка панели для HA)
+├── scripts/           # install/start/stop/status/deploy/uninstall (sh и bat) + systemd-юнит
+├── tests/             # render · storage · actions · features · advanced · v15 · rooms · presence · aliases · scripts · i18n · misc · config-editor · panel · panel-integration · v110 · smoke
 ├── requirements.txt
 ├── requirements.lock      # зафиксированные версии
 ├── requirements-dev.txt   # ruff + mypy
