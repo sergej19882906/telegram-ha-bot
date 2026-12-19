@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import aiohttp
 
 from .retry import with_retry
+
+log = logging.getLogger(__name__)
 
 # Идемпотентные сервисы: запрос можно безопасно повторить при временном сбое
 IDEMPOTENT_SERVICES = {
@@ -24,6 +28,18 @@ class HomeAssistantError(Exception):
 
 class HomeAssistantConnectionError(HomeAssistantError):
     """Нет связи с сервером Home Assistant."""
+
+
+def token_fingerprint(token: str) -> str:
+    """Отпечаток токена для логов: первые и последние 4 символа хэша.
+
+    Сам токен в лог не попадает — по отпечатку можно понять, какой именно
+    токен используется, не раскрывая его.
+    """
+    if not token:
+        return "----"
+    digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    return f"{digest[:4]}…{digest[-4:]}"
 
 
 class HomeAssistantClient:
@@ -62,6 +78,10 @@ class HomeAssistantClient:
                 if resp.status == 404 and ok_404:
                     return None
                 if resp.status == 401:
+                    log.error(
+                        "Home Assistant отклонил токен (HTTP 401), отпечаток=%s — проверьте HA_TOKEN",
+                        token_fingerprint(self._token),
+                    )
                     raise HomeAssistantError(
                         "Home Assistant отклонил токен (HTTP 401) — проверьте HA_TOKEN"
                     )

@@ -26,7 +26,7 @@ from typing import Any
 from aiogram import Bot
 from aiohttp import web
 
-from .ha import HomeAssistantClient
+from .ha import HomeAssistantClient, token_fingerprint
 from .i18n import t
 
 log = logging.getLogger(__name__)
@@ -78,7 +78,12 @@ class NotifyServer:
         if self.token:
             expected = f"Bearer {self.token}"
             if auth.strip() != expected:
+                log.warning(
+                    "Приёмник: запрос с неверным токеном, отпечаток=%s",
+                    token_fingerprint(auth.strip().replace("Bearer ", "")),
+                )
                 return web.json_response({"ok": False, "error": "invalid token"}, status=401)
+        log.debug("Приёмник: запрос от %s", request.remote)
         try:
             payload = await request.json()
         except Exception:

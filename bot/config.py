@@ -18,6 +18,19 @@ def _parse_ids(raw: str | None) -> frozenset[int]:
     )
 
 
+def _parse_allowed_users() -> frozenset[int]:
+    """Доступные Telegram ID.
+
+    Основной способ — список в ALLOWED_USER_IDS. Для одиночного пользователя
+    поддерживается и короткая запись ALLOWED_USER_ID.
+    """
+    users = set(_parse_ids(os.getenv("ALLOWED_USER_IDS")))
+    single = (os.getenv("ALLOWED_USER_ID") or "").strip()
+    if single and single.lstrip("-").isdigit():
+        users.add(int(single))
+    return frozenset(users)
+
+
 def _parse_float(raw: str | None, default: float) -> float:
     try:
         return float((raw or "").strip())
@@ -63,7 +76,7 @@ class Config:
             bot_token=bot_token,
             ha_base_url=ha_base_url,
             ha_token=ha_token,
-            allowed_user_ids=_parse_ids(os.getenv("ALLOWED_USER_IDS")),
+            allowed_user_ids=_parse_allowed_users(),
             view_only_user_ids=_parse_ids(os.getenv("VIEW_ONLY_USER_IDS")),
             allow_all_users=(os.getenv("ALLOW_ALL_USERS") or "").strip() in ("1", "true", "yes", "on"),
             default_lang=lang,
