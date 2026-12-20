@@ -56,6 +56,7 @@ telegram-ha-bot/
 │   ├── test_panel_integration.py # /notify и /panel на одном порту
 │   ├── test_config_editor.py # валидация, запись, бэкап, откат
 │   ├── test_v110.py        # история, журнал уведомлений, Mini App
+│   ├── test_servers.py     # порты панели и приёмника уведомлений
 │   ├── test_docs.py        # соответствие документации коду
 │   └── smoke_dispatcher.py  # сборка диспетчера
 ├── .github/workflows/

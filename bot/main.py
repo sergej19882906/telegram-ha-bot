@@ -7,12 +7,14 @@ import logging
 import logging.handlers
 import time
 from pathlib import Path
+from typing import Any
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BotCommand, MenuButtonWebApp, WebAppInfo
+from aiohttp import web
 
 from . import callbacks as cbx
 from . import notify as notify_mod
@@ -27,6 +29,85 @@ from .watcher import run_watcher
 log = logging.getLogger("bot")
 
 START_TIME = time.monotonic()
+
+
+async def _health_response(request: web.Request) -> web.Response:
+    """Проверка живости для панели и внешних мониторингов."""
+    return web.json_response({"status": "ok"})
+
+
+async def start_http_servers(
+    cfg: Config,
+    panel: Any,
+    notify_server: Any,
+) -> list[Any]:
+    """Поднять HTTP-серверы: приёмник уведомлений и веб-панель.
+
+    Панель всегда слушает свой порт (PANEL_PORT) — иначе она оказывалась бы
+    на порту приёмника, и документированный адрес не работал бы.
+    """
+    runners: list[Any] = []
+    panel_port = cfg.panel_port
+    notify_port = cfg.notify_port
+
+    async def serve(app: Any, host: str, port: int, what: str) -> None:
+        """Поднять приложение на порту с внятной ошибкой, если порт занят."""
+        runner = web.AppRunner(app, access_log=None)
+        try:
+            await runner.setup()
+            site = web.TCPSite(runner, host, port)
+            await site.start()
+        except OSError as e:
+            await runner.cleanup()
+            log.error(
+                "Не удалось занять порт %s для %s: %s. "
+                "Укажите другой порт в .env и перезапустите бота.",
+                port,
+                what,
+                e,
+            )
+            return
+        runners.append(runner)
+        log.info("%s слушает %s:%s", what, host, port)
+
+    if notify_port and panel_port and notify_port != panel_port:
+        # панель и приёмник — на разных портах
+        if notify_server is not None:
+            await serve(notify_server.build_app(), cfg.notify_host, notify_port, "Приёмник уведомлений")
+        panel_app = web.Application(client_max_size=notify_mod.MAX_BODY_SIZE)
+        if panel is not None:
+            panel.register(panel_app)
+        panel_app.router.add_get("/health", _health_response)
+        await serve(panel_app, cfg.panel_host, panel_port, "Веб-панель")
+    elif notify_port or panel_port:
+        # один сервер на оба маршрута
+        app = web.Application(client_max_size=notify_mod.MAX_BODY_SIZE)
+        if notify_server is not None:
+            notify_server.register(app)
+        if panel is not None:
+            panel.register(app)
+        if notify_port:
+            host, port = cfg.notify_host, notify_port
+            what = "Приёмник уведомлений и веб-панель"
+        else:
+            host, port = cfg.panel_host, panel_port
+            what = "Веб-панель"
+            app.router.add_get("/health", _health_response)
+        await serve(app, host, port, what)
+
+    if panel_port:
+        log.info(
+            "Веб-панель: http://%s:%s/panel — вход по токену из PANEL_TOKEN",
+            cfg.panel_host,
+            panel_port,
+        )
+        if cfg.panel_host in ("127.0.0.1", "localhost"):
+            log.info(
+                "Панель доступна только с этой машины. Чтобы открыть с телефона или из "
+                "Home Assistant, укажите PANEL_HOST=0.0.0.0 (и лучше закройте панель "
+                "обратным прокси с HTTPS)."
+            )
+    return runners
 
 
 def setup_logging(log_file: str = "") -> None:
@@ -103,14 +184,6 @@ async def main() -> None:
             link_preview_is_disabled=True,
         ),
     )
-    await bot.set_my_commands([
-        BotCommand(command="start", description="🏠 Главное меню"),
-        BotCommand(command="search", description="🔍 Поиск устройств"),
-        BotCommand(command="state", description="📋 Состояние устройств"),
-        BotCommand(command="status", description="⚙️ Статус системы"),
-        BotCommand(command="help", description="ℹ️ Список команд"),
-    ])
-
     dp = await build_dispatcher()
     if cfg.mini_app_url:
         try:
@@ -138,36 +211,43 @@ async def main() -> None:
 
     notify_server = None
     panel = None
+    runners: list[Any] = []
     panel_port = cfg.panel_port
-    panel_host = cfg.panel_host
     notify_port = cfg.notify_port
-    if panel_port and not notify_port:
-        # панель живёт на своём порту, если приёмник уведомлений выключен
-        notify_port = panel_port
-        panel_host = panel_host
+
+    if panel_port:
+        panel = panel_mod.Panel(cfg, ha, store)
     if notify_port:
-        try:
-            panel = panel_mod.Panel(cfg, ha, store)
-            notify_server = notify_mod.NotifyServer(
-                cfg.notify_host if cfg.notify_port else panel_host,
-                notify_port,
-                cfg.notify_token,
-                bot,
-                lambda: _known_chats(store, cfg),
-                cfg.default_lang,
-                extra_setup=panel.register if cfg.panel_port else None,
-                on_send=lambda text, source="ha": store.add_notification(text, source=source),
-            )
-            await notify_server.start()
-            if cfg.panel_port:
-                log.info(
-                    "Веб-панель: http://%s:%s/panel (роль определяется токеном)",
-                    panel_host,
-                    panel_port,
-                )
-        except OSError as e:
-            log.warning("Приёмник уведомлений/панель не запустились: %s", e)
-            notify_server = None
+        notify_server = notify_mod.NotifyServer(
+            cfg.notify_host,
+            notify_port,
+            cfg.notify_token,
+            bot,
+            lambda: _known_chats(store, cfg),
+            cfg.default_lang,
+            on_send=lambda text, source="ha": store.add_notification(text, source=source),
+        )
+
+    runners = await start_http_servers(cfg, panel, notify_server)
+    log.info("Запущено HTTP-серверов: %d", len(runners))
+    if not panel_port:
+        log.info(
+            "Веб-панель выключена (PANEL_PORT=0). Чтобы включить: укажите PANEL_PORT "
+            "и PANEL_TOKEN в .env и перезапустите бота."
+        )
+
+    # Команды в меню Telegram — необязательный шаг: если сеть недоступна,
+    # бот должен всё равно поднять панель и продолжить работу.
+    try:
+        await bot.set_my_commands([
+            BotCommand(command="start", description="🏠 Главное меню"),
+            BotCommand(command="search", description="🔍 Поиск устройств"),
+            BotCommand(command="state", description="📋 Состояние устройств"),
+            BotCommand(command="status", description="⚙️ Статус системы"),
+            BotCommand(command="help", description="ℹ️ Список команд"),
+        ])
+    except Exception as e:
+        log.warning("Не удалось обновить список команд Telegram: %s", e)
 
     watchdog_task = None
     if cfg.watchdog_interval and cfg.watchdog_command and notify_server is not None:
@@ -192,6 +272,8 @@ async def main() -> None:
         watch_task.cancel()
         if watchdog_task is not None:
             watchdog_task.cancel()
+        for runner in runners:
+            await runner.cleanup()
         if notify_server is not None:
             await notify_server.stop()
         store.set_heartbeat(0.0)

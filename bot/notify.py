@@ -62,12 +62,17 @@ class NotifyServer:
         self._marker_seen_at: float | None = None
         self._roundtrip: dict[str, Any] = {}
 
-    async def start(self) -> None:
+    def build_app(self) -> web.Application:
+        """Собрать приложение с маршрутами приёмника (и доп. маршрутами)."""
         app = web.Application(client_max_size=MAX_BODY_SIZE)
-        app.router.add_post("/notify", self._handle_notify)
-        app.router.add_get("/health", self._handle_health)
+        app.router.add_post("/notify", self.handle_notify)
+        app.router.add_get("/health", self.handle_health)
         if self.extra_setup is not None:
             self.extra_setup(app)
+        return app
+
+    async def start(self) -> None:
+        app = self.build_app()
         self._runner = web.AppRunner(app, access_log=None)
         await self._runner.setup()
         site = web.TCPSite(self._runner, self.host, self.port)
@@ -79,10 +84,15 @@ class NotifyServer:
             await self._runner.cleanup()
             self._runner = None
 
-    async def _handle_health(self, request: web.Request) -> web.Response:
+    def register(self, app: web.Application) -> None:
+        """Добавить маршруты приёмника в готовое приложение."""
+        app.router.add_post("/notify", self.handle_notify)
+        app.router.add_get("/health", self.handle_health)
+
+    async def handle_health(self, request: web.Request) -> web.Response:
         return web.json_response({"status": "ok", "marker_seen": self._marker_seen_at})
 
-    async def _handle_notify(self, request: web.Request) -> web.Response:
+    async def handle_notify(self, request: web.Request) -> web.Response:
         auth = request.headers.get("Authorization", "")
         if self.token:
             expected = f"Bearer {self.token}"

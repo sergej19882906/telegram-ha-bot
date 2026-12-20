@@ -1,6 +1,6 @@
 [project]
 name = "telegram-ha-bot"
-version = "1.10.1"
+version = "1.10.2"
 description = "Telegram-бот пульт для умного дома на Home Assistant"
 requires-python = ">=3.10"
 readme = "README.md"

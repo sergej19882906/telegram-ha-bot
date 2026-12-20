@@ -17,7 +17,11 @@ try:
 except Exception:
     pass
 
-from aiohttp import ClientSession, CookieJar  # noqa: E402
+from aiohttp import (  # noqa: E402
+    ClientSession,
+    CookieJar,
+    web,  # noqa: E402
+)
 
 from bot.config import Config  # noqa: E402
 from bot.notify import NotifyServer  # noqa: E402
@@ -114,6 +118,33 @@ async def main() -> None:
             r = await c.post(f"{base}/notify", json={"text": "тест"},
                              headers={"Authorization": "Bearer bad"})
             check(r.status == 401, f"/notify с чужим токеном: {r.status}")
+
+            # ── панель живёт на своём порту, приёмник — на своём ──
+            panel_port = free_port()
+            notify_port = free_port()
+            panel_app = web.Application()
+            panel.register(panel_app)
+            notify_server = NotifyServer(
+                "127.0.0.1", notify_port, "nt", FakeBot(), lambda: {1}, "ru",
+            )
+            notify_app = notify_server.build_app()
+            panel_runner = web.AppRunner(panel_app)
+            await panel_runner.setup()
+            await web.TCPSite(panel_runner, "127.0.0.1", panel_port).start()
+            notify_runner = web.AppRunner(notify_app)
+            await notify_runner.setup()
+            await web.TCPSite(notify_runner, "127.0.0.1", notify_port).start()
+            try:
+                async with ClientSession(cookie_jar=CookieJar(unsafe=True)) as c2:
+                    r = await c2.get(f"http://127.0.0.1:{panel_port}/panel")
+                    check(r.status == 200, f"панель на своём порту {panel_port}: {r.status}")
+                    r = await c2.get(f"http://127.0.0.1:{notify_port}/health")
+                    check(r.status == 200, f"приёмник на своём порту {notify_port}: {r.status}")
+                    r = await c2.get(f"http://127.0.0.1:{notify_port}/panel")
+                    check(r.status == 404, f"панели на порту приёмника нет: {r.status}")
+            finally:
+                await panel_runner.cleanup()
+                await notify_runner.cleanup()
     finally:
         await server.stop()
 
