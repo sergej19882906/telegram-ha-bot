@@ -152,7 +152,7 @@ try:
     from aiohttp.test_utils import TestClient, TestServer
 
     app = web.Application()
-    app.router.add_post("/notify", server._handle_notify)
+    app.router.add_post("/notify", server.handle_notify)
     async def run_client():
         async with TestClient(TestServer(app)) as client:
             # без токена
